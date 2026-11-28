@@ -72,7 +72,8 @@ private func expectInvalidConsumerResult(_ body: () async throws -> Void) async 
         #expect(item.raw == (try consumerJSON(first)).objectValue?["resources"]?.arrayValue?.first)
         let terminal = try await client.listResources(cursor: try #require(page.nextCursor))
         #expect(terminal.items.isEmpty && terminal.nextCursor == nil)
-        #expect(terminal.raw == (try consumerJSON(last)) && script.count == 2)
+        let expectedRaw1 = try consumerJSON(last)
+        #expect(terminal.raw == expectedRaw1 && script.count == 2)
     }
 
     @Test func resourceTemplatesPreserveOriginalTemplateAndOpaqueCursor() async throws {
@@ -225,7 +226,8 @@ private func expectInvalidConsumerResult(_ body: () async throws -> Void) async 
         #expect(result.resultType == "complete" && result.isError && result.text == "AB")
         #expect(result.content == [.text("A"), .image(data: Data([0,1,2]), mimeType: "image/png"), .text("B")])
         #expect(result.structuredContent == (try consumerJSON(#"{"value":1}"#)))
-        #expect(result.raw == (try consumerJSON(tool)) && script.count == 2)
+        let expectedRaw2 = try consumerJSON(tool)
+        #expect(result.raw == expectedRaw2 && script.count == 2)
     }
 
     @Test func publicViewsHandlersAndTypedErrorsNeedNoTestableImport() throws {
