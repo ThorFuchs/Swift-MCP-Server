@@ -245,3 +245,78 @@ byte/digest vectors independently recomputed (53 UTF-8 bytes; 4 binary
 bytes). Native SwiftPM typecheck and tests not yet executed. Launcher
 performs exact source syntax checks before native testing. No new
 dependency or test transport in shipping products.
+
+
+## GREEN1 — Tasks consumer integrity (2026-11-28)
+
+Native RED2 [review](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7245322808):
+`ecec890aa9be57ac8b95145c1d731ea9e7e90a85`, tree `c84614eb068d4d165476a5c31496a02150211cb5`.
+Original return SHA-256 `bc1aa620ea22acc888de3308fc33fd5ec8f750e972ca44ad71f8a424aeefab0b`.
+All 27 named functions ran; 21 PASS and exactly six predicted RED
+functions (eight issues). Core 13/13; Tasks 4 PASS/3 RED; Skills 4
+PASS/3 RED. RED1 remains BUILD_BLOCKED. No production change was made
+before this accepted RED. All four archived blobs and dependency
+receipts rechecked; six hashes equal, clean working tree.
+
+### Scoped production correction and policy
+
+[Boundary tests first](https://github.com/ThorFuchs/Swift-MCP-Server/commit/a5db4af8866e3d8af3e607fddab2e0df77c4b015),
+then [TasksClient implementation](https://github.com/ThorFuchs/Swift-MCP-Server/commit/7f3ea45849f4c55f1a704679238bdad7bdcc8c3b).
+Original seven RED2 Tasks tests are preserved as a byte-identical file
+prefix (not an unchanged whole blob). Five new functions exercise the
+chosen boundary policy. They have not had a separate native RED run.
+Only `Sources/MCPTasksClient/TasksClient.swift` changes in production,
+blob `6618b114f1dc03ccbcd78bd600fb4d94c26f08d1`.
+
+- T1: `get` rejects a returned ID not exactly equal in UTF-8 to the
+  requested ID, before returning or advancing a polling chain.
+- T2: the per-follow actor retains the exact requested/acknowledged ID
+  sets. An acknowledgement must contain only requested nonempty string
+  IDs; omitted or empty taskIds means no agreement (the existing server
+  omits an empty extension filter). Reject wrong type or expanded
+  membership. Identical duplicate IDs are set members; two byte-distinct
+  IDs which would collide as public Swift String dictionary keys are
+  rejected rather than silently overwritten. This is a fail-closed SDK
+  policy, not a new wire requirement or public API change.
+- Admit a decoded task event against the acknowledged byte-exact set
+  before either invoking onUpdate or recording a final snapshot.
+  No generic Core subscription, transport or other extension changes.
+- T3: a normal listen return is successful only when all agreed IDs
+  have terminal snapshots. Preserve the existing owned child task and
+  cancel it locally once done. Preserve invalid-response errors even
+  if observed after all finals arrived; other post-completion teardown
+  errors retain the prior tolerated behavior. Recheck caller
+  cancellation before returning the final map. No remote tasks/cancel
+  is sent by follow; the explicit cancel API and wait behavior unchanged.
+
+Boundary suite `PublicTasksConsumerBoundaryCases`: exact get identity;
+expanded/malformed ACK (three cases); omitted/empty ACK (two controls);
+byte-exact event membership; unrepresentable public dictionary agreement.
+No new API, dependency, detached task or deadline. Terminal transition
+semantics, full extension task-shape validation, local wait/remote
+cancellation races and broader transport ownership remain separate
+boundary audits; no claim of general Task conformance.
+
+Authoring: exact augmented test blob `786ed46409cb333de374a9dd31e1a18dd34e1bfa`
+reconstructed from archived original and parsed with Swift 6.2.1 Linux.
+Copied new FollowState and follow sections matched remote lengths and
+FNV-1a checksums, then compiled in Swift language mode 6 with stub
+JSON/client/snapshot types. Ten isolated scripted controls passed
+(agreed subset, foreign event, incomplete, omitted/empty agreement,
+expanded/malformed agreement, byte-distinct event, unrepresentable
+agreement, late invalid event). This is not a complete SDK compile,
+native execution, or real-transport evidence.
+
+### Native scoped gate
+
+Five separately logged locked Debug legs, exact new candidate:
+Core public 13/13, original Tasks 7/7, boundary Tasks 5/5, existing
+TasksClientCases 5/5, Skills public 4 PASS / same 3 RED. Total 37
+functions (34 expected PASS, 3 retained RED); all 17 Tasks functions
+must pass. Preserve raw assertions and exact source identities;
+no new unexpected failure accepted. Keep Skills source and tests
+unchanged; do not mark the overall audit GREEN. Native NOT_RUN.
+Existing historical redundant #require diagnostics are outside this
+fix; no assertion weakened. Proceed to Skills GREEN2 only after
+scoped native review. Full Debug/Release, HTTP and integration gates
+remain later requirements. No PR, merge, release or freeze decision.
