@@ -172,3 +172,84 @@ private let taskClose = #"{"jsonrpc":"2.0","id":@ID@,"result":{"resultType":"com
         #expect(script.count == 1)
     }
 }
+
+// Additional GREEN1 boundary witnesses. The seven RED2 tests above are
+// retained byte-for-byte; these test the precise admission policy.
+@Suite(.serialized) struct PublicTasksConsumerBoundaryCases {
+    @Test func tasksGetRequiresByteExactIdentity() async throws {
+        let requested = "\u{65}\u{301}"
+        let other = "\u{E9}"
+        #expect(requested == other)
+        #expect(!requested.utf8.elementsEqual(other.utf8))
+        let script = TaskConsumerScript([.init("tasks/get", name: requested,
+            params: #"{"taskId":"e\u0301"}"#,
+            frames: [taskReply(snapshot(other, status: "working"))])])
+        await #expect(throws: ClientError.invalidResponse("task ID does not match request")) {
+            _ = try await taskConsumerClient(script).get(requested)
+        }
+        #expect(script.count == 1)
+    }
+
+    @Test func tasksFollowRejectsExpandedOrMalformedAcknowledgement() async throws {
+        for ids in [#"["t1","foreign"]"#, #"["t1",7]"#, #""t1""#] {
+            let script = TaskConsumerScript([.init("subscriptions/listen",
+                params: #"{"notifications":{"taskIds":["t1"]}}"#,
+                frames: [taskAck(ids), taskClose])])
+            let updates = Mutex<[String]>([])
+            do {
+                _ = try await taskConsumerClient(script).follow(["t1"]) { task in
+                    updates.withLock { $0.append(task.taskId) }
+                }
+                Issue.record("invalid task acknowledgement was accepted")
+            } catch ClientError.invalidResponse(_) {}
+            catch { Issue.record("unexpected error category: \(error)") }
+            #expect(updates.withLock { $0 }.isEmpty)
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func tasksFollowAllowsEmptyAgreementWithoutPollingOrRemoteCancel() async throws {
+        let omitted = #"{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":@ID@},"notifications":{}}}"#
+        for ack in [omitted, taskAck("[]")] {
+            let script = TaskConsumerScript([.init("subscriptions/listen",
+                params: #"{"notifications":{"taskIds":["unknown"]}}"#,
+                frames: [ack, taskClose])])
+            let updates = Mutex(0)
+            let finals = try await taskConsumerClient(script).follow(["unknown"]) { _ in
+                updates.withLock { $0 += 1 }
+            }
+            #expect(finals.isEmpty)
+            #expect(updates.withLock { $0 } == 0)
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func tasksFollowRequiresByteExactEventMembership() async throws {
+        let requested = "\u{65}\u{301}"
+        let foreign = "\u{E9}"
+        let script = TaskConsumerScript([.init("subscriptions/listen",
+            params: #"{"notifications":{"taskIds":["e\u0301"]}}"#,
+            frames: [taskAck(#"["e\u0301"]"#),
+                     taskEvent(foreign, status: "completed", extra: "," + taskConsumerResult),
+                     taskClose])])
+        let updates = Mutex<[String]>([])
+        await #expect(throws: ClientError.invalidResponse("task event outside acknowledged IDs")) {
+            _ = try await taskConsumerClient(script).follow([requested]) { task in
+                updates.withLock { $0.append(task.taskId) }
+            }
+        }
+        #expect(updates.withLock { $0 }.isEmpty)
+        #expect(script.count == 1)
+    }
+
+    @Test func tasksFollowRejectsAgreementNotRepresentableByPublicDictionary() async throws {
+        let requested = ["\u{65}\u{301}", "\u{E9}"]
+        let script = TaskConsumerScript([.init("subscriptions/listen",
+            params: #"{"notifications":{"taskIds":["e\u0301","\u00e9"]}}"#,
+            frames: [taskAck(#"["e\u0301","\u00e9"]"#), taskClose])])
+        await #expect(throws: ClientError.invalidResponse("acknowledged task IDs collide in the public result")) {
+            _ = try await taskConsumerClient(script).follow(requested)
+        }
+        #expect(script.count == 1)
+    }
+}
