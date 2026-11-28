@@ -82,7 +82,8 @@ private let taskClose = #"{"jsonrpc":"2.0","id":@ID@,"result":{"resultType":"com
         ])
         let tasks = taskConsumerClient(script)
         guard case .completed(let result) = try await tasks.callTool("inline") else { Issue.record("expected inline completion"); return }
-        #expect(result.raw == (try taskConsumerJSON(inline)) && result.text == "inline" && !result.isError)
+        let expectedRaw1 = try taskConsumerJSON(inline)
+        #expect(result.raw == expectedRaw1 && result.text == "inline" && !result.isError)
         guard case .task(let task) = try await tasks.callTool("deferred", arguments: taskConsumerJSON(#"{"x":1}"#)) else {
             Issue.record("expected task"); return
         }
@@ -92,7 +93,8 @@ private let taskClose = #"{"jsonrpc":"2.0","id":@ID@,"result":{"resultType":"com
         let terminal = try await tasks.wait(for: task) { update in updates.withLock { $0.append(update.status) } }
         #expect(updates.withLock { $0 } == [.working,.completed])
         #expect(terminal.raw == (try taskConsumerJSON(final)))
-        #expect(terminal.result?.text == "finished" && terminal.result?.structuredContent == (try taskConsumerJSON(#"{"count":1}"#)))
+        let expectedRaw2 = try taskConsumerJSON(#"{"count":1}"#)
+        #expect(terminal.result?.text == "finished" && terminal.result?.structuredContent == expectedRaw2)
         #expect(script.count == 3)
     }
 
