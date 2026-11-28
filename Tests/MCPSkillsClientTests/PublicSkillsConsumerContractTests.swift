@@ -70,7 +70,8 @@ private let skillRead = #"{"resultType":"complete","ttlMs":0,"cacheScope":"priva
         let entry: SkillEntry = try await skills.get(skillURI)
         #expect(entry.uri == skillURI && entry.name == "demo" && entry.description == "A demo skill")
         #expect(entry.files.map(\.uri) == [skillURI,supportURI])
-        #expect(entry.files.map(\.size) == [53,4] && entry.raw == (try skillConsumerJSON(skillEntry)))
+        let expectedRaw1 = try skillConsumerJSON(skillEntry)
+        #expect(entry.files.map(\.size) == [53,4] && entry.raw == expectedRaw1)
         #expect(script.count == 2) // no list or speculative content read
         let loaded: LoadedSkill = try await skills.load(entry)
         #expect(loaded.markdown == skillMarkdown && loaded.entry.raw == entry.raw && script.count == 3)
@@ -89,10 +90,12 @@ private let skillRead = #"{"resultType":"complete","ttlMs":0,"cacheScope":"priva
             .init("skills/list", #"{"cursor":""}"#, last)])
         let skills = SkillsClient(client: Client(transport: script))
         let page: Page<SkillEntry> = try await skills.list()
-        #expect(page.items.count == 1 && page.nextCursor == "" && page.raw == (try skillConsumerJSON(first)))
+        let expectedRaw2 = try skillConsumerJSON(first)
+        #expect(page.items.count == 1 && page.nextCursor == "" && page.raw == expectedRaw2)
         #expect(page.items.first?.raw == (try skillConsumerJSON(skillEntry)))
         let end = try await skills.list(cursor: try #require(page.nextCursor))
-        #expect(end.items.isEmpty && end.nextCursor == nil && end.raw == (try skillConsumerJSON(last)) && script.count == 2)
+        let expectedRaw3 = try skillConsumerJSON(last)
+        #expect(end.items.isEmpty && end.nextCursor == nil && end.raw == expectedRaw3 && script.count == 2)
     }
 
     @Test func skillsConsumerRejectsContentForDifferentURI() async throws {
