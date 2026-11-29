@@ -70,7 +70,8 @@ private func expectInvalidConsumerResult(_ body: () async throws -> Void) async 
         #expect(item.uri == "file:///docs/a" && item.name == "a" && item.mimeType == "text/plain" && item.description == "first")
         #expect(page.raw == (try consumerJSON(first)))
         #expect(item.raw == (try consumerJSON(first)).objectValue?["resources"]?.arrayValue?.first)
-        let terminal = try await client.listResources(cursor: try #require(page.nextCursor))
+        let requiredCursor = try #require(page.nextCursor)
+        let terminal = try await client.listResources(cursor: requiredCursor)
         #expect(terminal.items.isEmpty && terminal.nextCursor == nil)
         let expectedRaw1 = try consumerJSON(last)
         #expect(terminal.raw == expectedRaw1 && script.count == 2)
@@ -89,7 +90,8 @@ private func expectInvalidConsumerResult(_ body: () async throws -> Void) async 
         #expect(item.description == "Source file" && item.mimeType == "text/plain")
         #expect(item.raw == (try consumerJSON(first)).objectValue?["resourceTemplates"]?.arrayValue?.first)
         #expect(page.raw == (try consumerJSON(first)))
-        let terminal = try await client.listResourceTemplates(cursor: try #require(page.nextCursor))
+        let requiredCursor = try #require(page.nextCursor)
+        let terminal = try await client.listResourceTemplates(cursor: requiredCursor)
         #expect(terminal.items.isEmpty && terminal.nextCursor == nil && script.count == 2)
     }
 
@@ -145,7 +147,8 @@ private func expectInvalidConsumerResult(_ body: () async throws -> Void) async 
         #expect(prompt.name == "review" && prompt.description == "Review code" && page.nextCursor == "")
         #expect(page.raw == (try consumerJSON(first)))
         #expect(prompt.raw == (try consumerJSON(first)).objectValue?["prompts"]?.arrayValue?.first)
-        let terminal = try await client.listPrompts(cursor: try #require(page.nextCursor))
+        let requiredCursor = try #require(page.nextCursor)
+        let terminal = try await client.listPrompts(cursor: requiredCursor)
         #expect(terminal.items.isEmpty && terminal.nextCursor == nil && script.count == 2)
     }
 
