@@ -415,6 +415,7 @@ public actor Client {
             switch entry.input {
             case .elicitation(let request, let elicitation):
                 let reply = try await elicitation.handler(request)
+                try Task.checkCancellation()
                 if case .accept(let content) = reply {
                     switch request.mode {
                     case .form(let schema):
