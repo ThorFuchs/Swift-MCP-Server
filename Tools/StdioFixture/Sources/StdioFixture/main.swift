@@ -25,7 +25,8 @@ import Synchronization
         do {
             let mode = CommandLine.arguments.dropFirst().first ?? "normal"
             // Only the dedicated teardown mode exposes live test observations.
-            let observed = mode == "teardown"
+            let abrupt = mode == "teardown-abrupt"
+            let observed = mode == "teardown" || abrupt
             let providers = Mutex(0)
             let observedServer = Mutex<Server?>(nil)
             defer { observedServer.withLock { $0 = nil } }
@@ -78,10 +79,15 @@ import Synchronization
                 diagnostic("A22B3C_LIVE \(text)")
                 return try parse(#"{"resultType":"complete","content":[{"type":"text","text":""# + text + #""}]}"#)
             }
+            // Test-only controlled abnormal process exit, never exposed in normal mode.
+            let abort = ToolRegistration(definition:try parse(#"{"name":"teardown-abort","inputSchema":{"type":"object"}}"#)) { _,_ in
+                diagnostic("A22B3C2_ABORT status=47")
+                exit(47)
+            }
             let cursor = try CursorProtector(keys:[.init(identifier:ScalarText("fixture"),material:Data(repeating:7,count:32))],
                 active:ScalarText("fixture"),clock:{1000})
             let server = try await Server.make(info:parse(#"{"name":"stdio-fixture","version":"1"}"#),
-                catalog:ServerCatalog(tools:[echo,slow,big,publish,delayed] + (observed ? [observe] : [])),cursors:cursor,
+                catalog:ServerCatalog(tools:[echo,slow,big,publish,delayed] + (observed ? [observe] : []) + (abrupt ? [abort] : [])),cursors:cursor,
                 configuration:ServerConfiguration(activeRequests:4,queuedRequests:4,requestsPerPrincipal:4,terminalWork:900_000,deadlineMilliseconds:10_000,bufferedBytes:33_554_432))
             if observed { observedServer.withLock { $0 = server } }
             let policy: StdioPolicy
@@ -99,6 +105,7 @@ import Synchronization
             let transport = try StdioTransport(input:.standardInput,output:.standardOutput,
                 inputOwnership:.owned,outputOwnership:.owned,policy:policy)
             diagnostic("READY")
+            if abrupt { diagnostic("A22B3C2_PID \(getpid())") }
             let principal = VerifiedPrincipal(subject:ScalarText("fixture"),issuer:ScalarText("host"),resource:ScalarText("stdio"),scopes:[])
             do { try await transport.run(server:server,principal:principal,origin:ScalarText("owned-subprocess")) }
             catch {
