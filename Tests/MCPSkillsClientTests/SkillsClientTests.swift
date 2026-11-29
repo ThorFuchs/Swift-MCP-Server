@@ -82,7 +82,7 @@ private struct TamperingTransport: ClientTransport {
         switch request.method {
         case "skills/list":
             let entry = #"{"uri":"skill://pdf/SKILL.md","frontmatter":{"name":"pdf","description":"Fill PDF forms"},"resources":[{"uri":"skill://pdf/SKILL.md","digest":"\#(digest ?? sha256(listed))","size":\#(listed.utf8.count)},{"uri":"skill://pdf/FORMS.md","digest":"\#(sha256("forms\n"))","size":6}]}"#
-            result = #"{"resultType":"complete","skills":[\#(entry)]}"#
+            result = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","skills":[\#(entry)]}"#
         case "resources/read":
             let uri = request.name ?? ""
             reads.append(uri)
