@@ -606,3 +606,88 @@ key sets and numeric projection at nested levels, scheme/profile
 policy, digest grammar and maximum-size admission) remain explicit
 scope decisions; coordinate A2.2d and #30. Review native evidence
 then make only demonstrated or specifically authorized fixes.
+
+
+## GREEN3a — exact frontmatter mapping safety
+
+[Native RED3 review](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7260249828):
+`d9075d5d608e2ac2907e31548c43bc0d4cd56d41`, tree `aadf64ac1a6a6c20f415b9c4fb5b9f4dc6f2b5f7`.
+Archive `core-a236-boundary-red3-rIoQybxE.tar.gz`, 93,673 bytes,
+SHA-256 `2316011d42d4b7493b8ff930c9586dab3cf7c1dee65ca701b88ea649e9009110`.
+Reopened the original archive: digest, stage ledger, equal dependency
+hash receipts and integrity PASS match; isolated witness started and
+emitted its marker, fatal diagnostic at SkillsClient.swift:184 (nil
+unwrap), unexpected signal 5. Full stack evidence missing; do not
+retroactively claim complete safety qualification. 68 ordinary
+functions: 53 PASS, 15 expected RED (72 issues). Prior 47 GREEN2
+regressions all PASS. Source-located trap justifies the narrow repair.
+
+### Test-first boundary additions and correction
+
+[Five new tests](https://github.com/ThorFuchs/Swift-MCP-Server/commit/355d1ba761bcc7459f116e3857f92b4654392f0e)
+precede [production correction](https://github.com/ThorFuchs/Swift-MCP-Server/commit/05c36e12bd7493569d98c1e2c288e9ae1f0b8243).
+All 69 RED3 functions remain byte-identical, including the original
+isolated trap witness. Only appended tests in
+PublicSkillsConsumerContractTests.swift (blob
+`c6dd444e37929c35cbb4863e2cde5ead51c5dd3b`):
+
+| Function | Acceptance |
+| --- | --- |
+| skillsRejectsExtraCanonicalAliasAtTopLevel | refuse extra exact JSON key even when Swift String equality merges it with an existing key; verify the reported field's UTF-8 bytes in both member orders |
+| skillsAcceptsExactTopLevelKeysAndPresentNull | exact mapping, order-independent, present null differs from absent; returned bytes equal verified fixture |
+| skillsReportsExactMissingOrExtraKeysDeterministically | missing null key and two extra keys, deterministic diagnostic (UTF-8 lexicographic differing key) in both orders |
+| skillsRejectsByteDistinctOrAdditionalNestedKeys | reject nested canonical substitution, extra alias or replaced null key; outer top-level mismatch field remains metadata |
+| skillsAcceptsExactNestedMappingsRegardlessOfMemberOrder | valid deeply nested mapping, null, sequence and boolean; raw verified markdown bytes unchanged |
+
+The extra-alias test is a new predicted RED on the old root comparator
+(all original parsed lookups exist, but Swift String key sets collapse
+the extra key); no separate native run of these five tests at the
+test-only commit. The actual original native trap witness is conserved.
+
+Only production change: SkillsClient.swift, blob
+`6ea4ab6156c9747778b7dfd2f9eaecdbfffab4e6`.
+Root and nested mappings use one private mappingMismatch helper with
+Set<JSONKey> (the pinned Swift-JSON exact decoded key identity).
+Defensively reject repeated exact parsed keys; compare the exact
+symmetric difference, select the first differing key in UTF-8
+lexicographic order, then checked lookup and existing recursive value
+matching in parser author order. No force unwrap in this comparison.
+A present JSON null is a value, not an absent member. Nested mismatch
+still surfaces its containing top-level field. No parser grammar or
+normalization change; the YAML parser retains its existing duplicate
+key policy. No numeric conversion change (decimal 0.1 RED deliberately
+retained), manifest/file policy, Tasks, transport, public API, pins,
+or host authorization changes. No claim of general YAML or stack-depth
+safety.
+
+### Authoring and native gate
+
+Reconstructed production and appended test source from archived
+RED3 and verified exact Git blobs against remote; both parse with
+local Swift 6.2.1 Linux x86_64. Twelve new static JSON literals parse.
+Two byte/size/SHA-256 vectors independently checked (80, 149 bytes).
+The exact new mismatch/mappingMismatch/matches implementation
+compiled in Swift language mode 6 with narrow stub JSONKey, JSONObject,
+JSON and FrontmatterValue types. Ten isolated checks pass:
+original alias mismatch, extra alias, present and absent null,
+deterministic differences, reordered keys, nested alias and extra
+alias, nested mapping inside sequence, defensive duplicate parsed
+key. This is not the SDK, parser or real dependency build.
+Native SwiftPM typecheck/execution NOT_RUN.
+
+Eleven independently logged locked Debug legs: the seven retained
+GREEN2 legs (47 PASS expected), Task state (3 PASS/7 retained RED),
+Skills manifest (3 PASS/8 retained RED), five new exact mapping tests
+(5 PASS expected), original isolated safety witness (1 PASS expected,
+no trap). Total 74 named functions: 59 PASS / 15 retained RED.
+The runner exit remains nonzero for the unresolved REDs; require
+actual exact start/terminal receipts, successful builds, expected
+stage exits, unchanged dependency hashes and clean source. No crash
+or missing receipt is acceptable on GREEN3a, particularly the
+unchanged isolated witness. The prior missing stack trace remains
+a documented historical limitation. These are predicted native
+outcomes, not a measured GREEN3a result. Follow with separate
+GREEN3b Task state and GREEN3c Skills manifest/numeric work only
+after reviewing this gate. Preserve isolated A2.3 baseline until
+current-main qualification; full optimized, cross-platform and
+HTTP gates still open. No PR, merge, tag, or release authorization.
