@@ -90,19 +90,47 @@ public struct SkillsClient: Sendable {
         server.extensionSettings(extensionIdentifier) != nil
     }
 
-    /// `skills/list`: one page of entries.
+    /// `skills/list`: one page of entries with validated cache metadata and an opaque cursor.
     public func list(cursor: String? = nil) async throws -> Page<SkillEntry> {
         let params = cursor.map { [JSONMember("cursor", value: .string($0))] } ?? []
         let result = try await client.request("skills/list", params: params)
-        guard let skills = result.objectValue?["skills"]?.arrayValue else { throw ClientError.invalidResponse("skills/list result") }
-        return Page(items: try skills.map(SkillEntry.init), nextCursor: result.objectValue?["nextCursor"]?.stringValue, raw: result)
+        let object = try Self.completeEnvelope(result, method: "skills/list")
+        guard let skills = object["skills"]?.arrayValue else { throw ClientError.invalidResponse("skills/list result") }
+        let nextCursor: String?
+        if let value = object["nextCursor"] {
+            guard let cursor = value.stringValue else { throw ClientError.invalidResponse("skills/list nextCursor") }
+            nextCursor = cursor
+        } else { nextCursor = nil }
+        return Page(items: try skills.map(SkillEntry.init), nextCursor: nextCursor, raw: result)
     }
 
-    /// `skills/get`: the entry of one skill by its `SKILL.md` URI.
+    /// `skills/get`: the entry of one skill by its exact `SKILL.md` URI.
+    /// Rejects a mismatched URI or invalid completion/cache metadata.
     public func get(_ uri: String) async throws -> SkillEntry {
         let result = try await client.request("skills/get", params: [JSONMember("uri", value: .string(uri))])
-        guard let skill = result.objectValue?["skill"] else { throw ClientError.invalidResponse("skills/get result") }
-        return try SkillEntry(skill)
+        let object = try Self.completeEnvelope(result, method: "skills/get")
+        guard object["nextCursor"] == nil else { throw ClientError.invalidResponse("skills/get nextCursor") }
+        guard let skill = object["skill"] else { throw ClientError.invalidResponse("skills/get result") }
+        let entry = try SkillEntry(skill)
+        guard entry.uri.utf8.elementsEqual(uri.utf8) else {
+            throw ClientError.invalidResponse("skill URI does not match request")
+        }
+        return entry
+    }
+
+    // Client.request validates the generic result object, not extension envelopes.
+    // Keep its legacy resultType normalization; reject other discriminators here.
+    private static func completeEnvelope(_ result: JSON, method: String) throws -> JSONObject {
+        guard let object = result.objectValue, object["resultType"]?.stringValue == "complete" else {
+            throw ClientError.invalidResponse("\(method) resultType")
+        }
+        // A cache hint is a mathematical nonnegative integer, not a Swift Int
+        // or a floating-point duration. Preserve its exact admitted JSON value.
+        guard let ttl = object["ttlMs"]?.numberValue, ttl.isInteger, !ttl.isNegative,
+              let scope = object["cacheScope"]?.stringValue, scope == "public" || scope == "private" else {
+            throw ClientError.invalidResponse("\(method) cache metadata")
+        }
+        return object
     }
 
     /// Fetches and verifies `SKILL.md`. Throws `SkillVerificationError` on any mismatch.
