@@ -93,7 +93,8 @@ private let skillRead = #"{"resultType":"complete","ttlMs":0,"cacheScope":"priva
         let expectedRaw2 = try skillConsumerJSON(first)
         #expect(page.items.count == 1 && page.nextCursor == "" && page.raw == expectedRaw2)
         #expect(page.items.first?.raw == (try skillConsumerJSON(skillEntry)))
-        let end = try await skills.list(cursor: try #require(page.nextCursor))
+        let requiredCursor = try #require(page.nextCursor)
+        let end = try await skills.list(cursor: requiredCursor)
         let expectedRaw3 = try skillConsumerJSON(last)
         #expect(end.items.isEmpty && end.nextCursor == nil && end.raw == expectedRaw3 && script.count == 2)
     }
@@ -522,7 +523,7 @@ private func checkMalformedSkillEntry(_ entry: String, label: String) async {
         #expect(object["caf\u{E9}"]?.stringValue == "same")
         #expect(object["cafe\u{301}"] == nil)
         #expect(script.count == 1)
-        print("A236_FRONTMATTER_KEY_WITNESS before verified load")
+        FileHandle.standardError.write(Data("A236_FRONTMATTER_KEY_WITNESS before verified load\n".utf8))
         do { _ = try await skills.load(selected); Issue.record("byte-distinct frontmatter key was accepted") }
         catch SkillVerificationError.frontmatterMismatch(let uri, _) { #expect(uri == skillURI) }
         catch { Issue.record("unexpected frontmatter key error: \(error)") }
