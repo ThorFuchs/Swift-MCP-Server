@@ -290,3 +290,242 @@ private let skillRead = #"{"resultType":"complete","ttlMs":0,"cacheScope":"priva
         #expect(end.nextCursor == nil && end.items.isEmpty && script.count == 2)
     }
 }
+
+// A2.3.6b — retained fixed manifest and file verification contracts.
+private func skillClosureInvalid(_ label: String, _ body: () async throws -> Void) async {
+    do { try await body(); Issue.record("accepted invalid skill state: \(label)") }
+    catch ClientError.invalidResponse(_) {}
+    catch { Issue.record("unexpected skill error (\(label)): \(error)") }
+}
+
+private func skillClosureGet(_ entry: String) -> String {
+    #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","skill":\#(entry)}"#
+}
+private func skillClosureList(_ entry: String) -> String {
+    #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","skills":[\#(entry)]}"#
+}
+private func skillClosureFile(_ uri: String, size: Int, digest: String) -> String {
+    #"{"uri":"\#(uri)","size":\#(size),"digest":"sha256:\#(digest)"}"#
+}
+private func skillClosureEntry(_ frontmatter: String, files: [String]) -> String {
+    let manifest = files.joined(separator: ",")
+    return #"{"uri":"skill://demo/SKILL.md","frontmatter":\#(frontmatter),"resources":[\#(manifest)]}"#
+}
+private let skillClosureFrontmatter = #"{"name":"demo","description":"A demo skill"}"#
+private let skillClosureRoot = skillClosureFile(skillURI, size: 53, digest: "c754fc4d6fb2ab00364240592f63a8dc6b00881ba201a117c918bd9094eed013")
+private let skillClosureDigest = "3d1f57c984978ef98a18378c8166c1cb8ede02c03eeb6aee7e2f121dfeee3e56"
+private let skillClosureSupport = skillClosureFile(supportURI, size: 4, digest: skillClosureDigest)
+
+private func skillClosureRead(_ uri: String, base64: String) -> String {
+    #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","contents":[{"uri":"\#(uri)","blob":"\#(base64)"}]}"#
+}
+private func skillClosureLoadSteps(_ entry: String) -> [SkillConsumerStep] {
+    [.init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+     .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#, skillRead, name: skillURI)]
+}
+
+private func checkMalformedSkillEntry(_ entry: String, label: String) async {
+    let script = SkillConsumerScript([
+        .init("skills/list", "{}", skillClosureList(entry)),
+        .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry))
+    ])
+    let skills = SkillsClient(client: Client(transport: script))
+    await skillClosureInvalid("\(label) list") { _ = try await skills.list() }
+    await skillClosureInvalid("\(label) get") { _ = try await skills.get(skillURI) }
+    #expect(script.count == 2) // Neither metadata call may prefetch.
+}
+
+@Suite(.serialized) struct PublicSkillsManifestClosureCases {
+    @Test func skillsManifestRejectsMissingRootBeforeReturningMetadata() async throws {
+        for files in [[], [skillClosureSupport]] as [[String]] {
+            await checkMalformedSkillEntry(skillClosureEntry(skillClosureFrontmatter, files: files),
+                                           label: "missing exact SKILL.md")
+        }
+    }
+
+    @Test func skillsManifestRejectsDuplicateExactFileURIs() async throws {
+        let conflicting = skillClosureFile(supportURI, size: 3,
+            digest: "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc")
+        for files in [[skillClosureRoot, skillClosureRoot], [skillClosureRoot, skillClosureSupport, skillClosureSupport],
+                      [skillClosureRoot, skillClosureSupport, conflicting]] {
+            await checkMalformedSkillEntry(skillClosureEntry(skillClosureFrontmatter, files: files),
+                                           label: "duplicate exact manifest URI")
+        }
+    }
+
+    @Test func skillsMetadataRequiresStringNameAndDescriptionAndNonemptyFileURI() async throws {
+        for frontmatter in [#"{"description":"A demo skill"}"#, #"{"name":"demo"}"#,
+                            #"{"name":7,"description":"A demo skill"}"#, #"{"name":"demo","description":null}"#] {
+            await checkMalformedSkillEntry(skillClosureEntry(frontmatter, files: [skillClosureRoot]),
+                                           label: "invalid required frontmatter field")
+        }
+        let empty = skillClosureFile("", size: 4, digest: skillClosureDigest)
+        await checkMalformedSkillEntry(skillClosureEntry(skillClosureFrontmatter, files: [skillClosureRoot, empty]),
+                                       label: "empty manifest file URI")
+    }
+
+    @Test func skillsFileRejectsUnlistedCanonicalAliasBeforeWireRead() async throws {
+        let listed = "skill://demo/caf\u{E9}.bin"
+        let alias = "skill://demo/cafe\u{301}.bin"
+        #expect(listed == alias)
+        #expect(!listed.utf8.elementsEqual(alias.utf8))
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [
+            skillClosureRoot, skillClosureFile(listed, size: 4, digest: skillClosureDigest)])
+        // Provide a successful third reply so baseline failure proves exposure,
+        // not an exhausted synthetic transport.
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/cafe\u0301.bin"}"#,
+                  skillClosureRead(alias, base64: "AAEC/w=="), name: alias)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        #expect(script.count == 2)
+        await #expect(throws: SkillVerificationError.notListed(uri: alias)) {
+            _ = try await skills.file(alias, of: loaded)
+        }
+        #expect(script.count == 2)
+    }
+
+    @Test func skillsFileRejectsCanonicalAliasInResourceResponse() async throws {
+        let requested = "skill://demo/cafe\u{301}.bin"
+        let alias = "skill://demo/caf\u{E9}.bin"
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [
+            skillClosureRoot, skillClosureFile(requested, size: 4, digest: skillClosureDigest)])
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/cafe\u0301.bin"}"#,
+                  skillClosureRead(alias, base64: "AAEC/w=="), name: requested)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        await #expect(throws: SkillVerificationError.missingContent(uri: requested)) {
+            _ = try await skills.file(requested, of: loaded)
+        }
+        #expect(script.count == 3)
+    }
+
+    @Test func skillsManifestKeepsByteDistinctPathsWithIndependentDigests() async throws {
+        let first = "skill://demo/caf\u{E9}.bin"
+        let second = "skill://demo/cafe\u{301}.bin"
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [skillClosureRoot,
+            skillClosureFile(first, size: 4, digest: skillClosureDigest),
+            skillClosureFile(second, size: 3, digest: "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc")])
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/caf\u00e9.bin"}"#,
+                  skillClosureRead(first, base64: "AAEC/w=="), name: first),
+            .init("resources/read", #"{"uri":"skill://demo/cafe\u0301.bin"}"#,
+                  skillClosureRead(second, base64: "AAEC"), name: second)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        #expect(loaded.entry.files.map { Array($0.uri.utf8) } == [skillURI, first, second].map { Array($0.utf8) })
+        #expect(script.count == 2)
+        #expect(try await skills.file(first, of: loaded) == [0,1,2,255])
+        #expect(try await skills.file(second, of: loaded) == [0,1,2])
+        #expect(script.count == 4)
+    }
+
+    @Test func skillsFileRejectsAmbiguousDuplicateMatchingContents() async throws {
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [skillClosureRoot, skillClosureSupport])
+        let conflicting = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","contents":[{"uri":"skill://demo/data.bin","blob":"AAEC/w=="},{"uri":"skill://demo/data.bin","blob":"AAEC"}]}"#
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/data.bin"}"#, conflicting, name: supportURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        await skillClosureInvalid("ambiguous matching resource contents") {
+            _ = try await skills.file(supportURI, of: loaded)
+        }
+        #expect(script.count == 3)
+    }
+
+    @Test func skillsFileSelectsExactUniqueContentAmongOtherResources() async throws {
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [skillClosureRoot, skillClosureSupport])
+        let multiple = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","contents":[{"uri":"skill://demo/other","blob":"AAEC"},{"uri":"skill://demo/data.bin","blob":"AAEC/w=="}]}"#
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/data.bin"}"#, multiple, name: supportURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        #expect(try await skills.file(supportURI, of: loaded) == [0,1,2,255])
+        #expect(script.count == 3)
+    }
+
+    @Test func skillsRejectsVerifiedButInvalidUTF8OrMalformedFrontmatter() async throws {
+        // Independently computed SHA-256 of the exact decoded bytes.
+        let rows: [(Int, String, String)] = [
+            (2, "b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209", "//4="),
+            (41, "e0be03554d84fa256d20c592b490e46a8802bffcedc733d685e5127199a5165e", "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAo=")
+        ]
+        for (size, digest, base64) in rows {
+            let entry = skillClosureEntry(skillClosureFrontmatter, files: [skillClosureFile(skillURI, size: size, digest: digest)])
+            let script = SkillConsumerScript([
+                .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+                .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                      skillClosureRead(skillURI, base64: base64), name: skillURI)])
+            let skills = SkillsClient(client: Client(transport: script))
+            let selected = try await skills.get(skillURI)
+            do { _ = try await skills.load(selected); Issue.record("invalid frontmatter reached host") }
+            catch SkillVerificationError.invalidFrontmatter(let uri, _) { #expect(uri == skillURI) }
+            catch { Issue.record("unexpected verification error: \(error)") }
+            #expect(script.count == 2)
+        }
+    }
+
+    @Test func skillsMatchingDecimalFrontmatterUsesExistingYAMLJSONProjection() async throws {
+        // The existing parser represents this YAML scalar as Double, and its
+        // native JSON encoder emits the decimal round-trip spelling 0.1.
+        let markdown = "---\nname: demo\ndescription: A demo skill\nweight: 0.1\n---\n\nHello.\n"
+        let fields = #"{"name":"demo","description":"A demo skill","weight":0.1}"#
+        let entry = skillClosureEntry(fields, files: [skillClosureFile(skillURI, size: 65,
+            digest: "c380f534f59422642dd5ecb3e6bed0cd5538ab873a1029ab224c0626e4b005dc")])
+        let script = SkillConsumerScript([
+            .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+            .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                  skillClosureRead(skillURI, base64: "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAp3ZWlnaHQ6IDAuMQotLS0KCkhlbGxvLgo="), name: skillURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        #expect(try await skills.load(selected).markdown == markdown)
+        #expect(script.count == 2)
+    }
+
+    @Test func skillsDecimalFrontmatterDoesNotAcceptDistinctNumberRoundedToSameDouble() async throws {
+        let fields = #"{"name":"demo","description":"A demo skill","weight":0.100000000000000001}"#
+        let entry = skillClosureEntry(fields, files: [skillClosureFile(skillURI, size: 65,
+            digest: "c380f534f59422642dd5ecb3e6bed0cd5538ab873a1029ab224c0626e4b005dc")])
+        let script = SkillConsumerScript([
+            .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+            .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                  skillClosureRead(skillURI, base64: "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAp3ZWlnaHQ6IDAuMQotLS0KCkhlbGxvLgo="), name: skillURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        await #expect(throws: SkillVerificationError.frontmatterMismatch(uri: skillURI, field: "weight")) {
+            _ = try await skills.load(selected)
+        }
+        #expect(script.count == 2)
+    }
+}
+
+// Isolate this single test in its own process/command. A source-level
+// force-unwrap hypothesis is not a normal passing/failing RED receipt.
+@Suite(.serialized) struct PublicSkillsFrontmatterSafetyCases {
+    @Test func skillsRejectsByteDistinctTopLevelFrontmatterKeyWithoutTrapping() async throws {
+        let declared = #"{"name":"demo","description":"A demo skill","caf\u00e9":"same"}"#
+        let entry = skillClosureEntry(declared, files: [skillClosureFile(skillURI, size: 66,
+            digest: "ebbefdc97efd8ac044ef116a71458b4b1721435fb0f693700cf253e4a19b3158")])
+        let script = SkillConsumerScript([
+            .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+            .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                  skillClosureRead(skillURI, base64: "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbApjYWZlzIE6IHNhbWUKLS0tCgpIZWxsby4K"), name: skillURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let object = try #require(selected.frontmatter.objectValue)
+        #expect(object["caf\u{E9}"]?.stringValue == "same")
+        #expect(object["cafe\u{301}"] == nil)
+        #expect(script.count == 1)
+        print("A236_FRONTMATTER_KEY_WITNESS before verified load")
+        do { _ = try await skills.load(selected); Issue.record("byte-distinct frontmatter key was accepted") }
+        catch SkillVerificationError.frontmatterMismatch(let uri, _) { #expect(uri == skillURI) }
+        catch { Issue.record("unexpected frontmatter key error: \(error)") }
+        #expect(script.count == 2)
+    }
+}
