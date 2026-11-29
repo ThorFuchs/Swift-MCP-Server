@@ -149,3 +149,72 @@ change in this increment. A2.2c.2d deeper sampling semantics and
 transport teardown/callback lifetime; A2.2d retained state; A2.3
 consumer surfaces. Coordinate integration serially, no merge, PR,
 tag, CI dispatch or RC1 GO before evidence. release_gate NOT_EVALUATED.
+
+
+## Native RED reconciliation and scoped GREEN — 2026-11-29 CET
+
+[Reviewed native RED findings](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7254563253)
+precede maintainer-authorized production corrections. Original archive
+core-a22c2c-red-DDIwe7dK.tar(1).gz, SHA-256
+b617c8e806c7d3be264d9f85e9d140af0679cee035abcf97a02cb03daef52356.
+Reopened for this sprint; 11 source/document blobs independently rehashed,
+31 unique raw case receipts match archived outcomes, 14 passed / four
+failed test functions, six case violations (outcome only). All six
+archived dependency bytes match their before/after/expected hash receipts
+and the previous A2.2c.2b GREEN archive.
+
+Revised native matrix, not original static predictions:
+- RED: cancellationAtTransportReturnSuppressesGenericCompletion (one),
+  cancellationAtTransportReturnSuppressesServerError (two),
+  cancelledVersionErrorCannotRetry (one, formerly predicted PASS),
+  cancellationAfterNormallyReturnedInvalidFormReplyPrecedesResultError
+  (two).
+- The pre-cancelled empty and raw-only direct tests unexpectedly pass.
+  Do not claim a proven mechanism or introduce a speculative fix.
+- All six deviations are outcome category only. No extra exchange,
+  unintended host call or signal mismatch observed. No weakening of
+  assertions. Error diagnostics were not captured in the case category
+  receipts; do not infer the precise cause of invalidResponse.
+
+| Increment | Commit | Client.swift blob |
+| --- | --- | --- |
+| I | `03e2ec19a295dfe40159c1643e50b1af96940a5c` | `b0777154d93fef5c69c1720340ada02face3e7a1` |
+| II | `14da7082915df217e83f218b663c02065546767b` | `1a496dbad1b5d300816997a6125094ba883344aa` |
+
+I: add exactly one Task.checkCancellation() immediately after normal
+transport.exchange return, before reading final or interpreting error,
+result or version retry. II: add exactly one Task.checkCancellation()
+immediately after normally returned elicitation.handler result, before
+mode-specific content validation. No catch/wrapping of thrown host or
+transport errors. The checkpoint policy is scoped to normally returned
+output and already observed cancellation, not a general simultaneous
+error/cancellation ordering or preemption guarantee.
+
+Only two added production lines relative to RED; exact original four
+test files (83 functions) unchanged. Both intermediate full Client.swift
+byte sequences independently derived from the original RED archive,
+parsed by Swift 6.2.1 Linux x86_64, matched to exact remote readback
+content and Git blob identities; parent chain and one-line per-commit
+scope checked. These are source/syntax checks, not full SDK build or
+native tests. No new task, public API, transport, cache, validator,
+dependency, Reference or CI changes.
+
+### Next scoped native gate
+
+Exact detached candidate, reserved native Studio and locked graph.
+18 focused Debug + 18 focused Release + 451 full Debug via
+Scripts/test.sh (16 bundle summaries) = 487 expected executions.
+All 31 cancellation case receipts per stage must match expected outcome,
+exchange/return/signal counts and host trace (93 total). Full Debug
+also requires 65 prior named audit tests, 54 previous batch and 42
+envelope receipts. Keep actual stage exits, logs, source and original
+RED bytes, archived dependency bytes and hash checks. No native
+candidate execution here. Preserve incomplete evidence. Recheck both
+disk volumes and do not delete existing workspaces or archives.
+
+Main advanced independently through A2.2b.2 PR #64 to
+1b44c3c91d9f1ce128401e3ba2679555c11ab700. Keep this scoped run on the
+existing branch baseline; later integrated qualification must recalculate
+the test inventory and exercise the actual new transport model.
+No PR/merge/dispatch/tag/RC1 GO. A2.2c.2d–e and cross-platform/real
+transport integration remain open. release_gate NOT_EVALUATED.
