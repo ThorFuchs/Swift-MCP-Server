@@ -253,3 +253,190 @@ private let taskClose = #"{"jsonrpc":"2.0","id":@ID@,"result":{"resultType":"com
         #expect(script.count == 1)
     }
 }
+
+// A2.3.6a — validate detailed state before projecting or delivering it.
+// Creation returns a Task, not necessarily a DetailedTask.
+private func taskClosureInvalid(_ label: String, _ body: () async throws -> Void) async {
+    do { try await body(); Issue.record("accepted invalid task state: \(label)") }
+    catch ClientError.invalidResponse(_) {}
+    catch { Issue.record("unexpected task error (\(label)): \(error)") }
+}
+
+private func taskClosureGet(_ result: String) -> TaskConsumerScript {
+    TaskConsumerScript([.init("tasks/get", name: "t1", params: #"{"taskId":"t1"}"#,
+        frames: [taskReply(result)])])
+}
+
+@Suite(.serialized) struct PublicTasksStateClosureCases {
+    @Test func taskStateRejectsMalformedRequiredAndOptionalFields() async throws {
+        let valid = snapshot("t1", status: "working")
+        let cases: [(String, String)] = [
+            ("missing ttl", valid.replacingOccurrences(of: #","ttlMs":null"#, with: "")),
+            ("negative ttl", valid.replacingOccurrences(of: #""ttlMs":null"#, with: #""ttlMs":-1"#)),
+            ("fractional ttl", valid.replacingOccurrences(of: #""ttlMs":null"#, with: #""ttlMs":1.5"#)),
+            ("string ttl", valid.replacingOccurrences(of: #""ttlMs":null"#, with: #""ttlMs":"0""#)),
+            ("boolean ttl", valid.replacingOccurrences(of: #""ttlMs":null"#, with: #""ttlMs":true"#)),
+            ("negative poll", valid.replacingOccurrences(of: #""pollIntervalMs":50"#, with: #""pollIntervalMs":-1"#)),
+            ("fractional poll", valid.replacingOccurrences(of: #""pollIntervalMs":50"#, with: #""pollIntervalMs":1.5"#)),
+            ("null poll", valid.replacingOccurrences(of: #""pollIntervalMs":50"#, with: #""pollIntervalMs":null"#)),
+            ("numeric statusMessage", snapshot("t1", status: "working", extra: #","statusMessage":7"#)),
+            ("null statusMessage", snapshot("t1", status: "working", extra: #","statusMessage":null"#))
+        ]
+        for (label, result) in cases {
+            #expect(result != valid)
+            let script = taskClosureGet(result)
+            await taskClosureInvalid(label) { _ = try await taskConsumerClient(script).get("t1") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskDetailedCompletedStateRejectsMissingOrMalformedResult() async throws {
+        for (label, extra) in [
+            ("missing", ""), ("null", #","result":null"#),
+            ("scalar", #","result":"done""#), ("missing content", #","result":{"resultType":"complete"}"#),
+            ("wrong content type", #","result":{"resultType":"complete","content":"done"}"#),
+            ("wrong result discriminator", #","result":{"resultType":"task","content":[]}"#)
+        ] {
+            let script = taskClosureGet(snapshot("t1", status: "completed", extra: extra))
+            await taskClosureInvalid("completed result \(label)") { _ = try await taskConsumerClient(script).get("t1") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskDetailedFailedStateRejectsMissingOrMalformedError() async throws {
+        for (label, extra) in [
+            ("missing", ""), ("null", #","error":null"#),
+            ("array", #","error":[]"#),
+            ("missing code", #","error":{"message":"failed"}"#),
+            ("fractional code", #","error":{"code":1.5,"message":"failed"}"#),
+            ("string code", #","error":{"code":"-32603","message":"failed"}"#),
+            ("missing message", #","error":{"code":-32603}"#),
+            ("numeric message", #","error":{"code":-32603,"message":7}"#)
+        ] {
+            let script = taskClosureGet(snapshot("t1", status: "failed", extra: extra))
+            await taskClosureInvalid("failed error \(label)") { _ = try await taskConsumerClient(script).get("t1") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskDetailedStateRejectsContradictoryPayloadsAndMalformedInputMap() async throws {
+        let result = "," + taskConsumerResult
+        let error = #","error":{"code":-32001,"message":"failed"}"#
+        let inputs = #","inputRequests":{}"#
+        for (status, extra) in [
+            ("working", result), ("working", error),
+            ("cancelled", result), ("cancelled", error),
+            ("completed", result + error), ("failed", error + result),
+            ("completed", result + inputs),
+            ("input_required", ""), ("input_required", #","inputRequests":null"#),
+            ("input_required", #","inputRequests":[]"#),
+            ("input_required", inputs + result)
+        ] {
+            let script = taskClosureGet(snapshot("t1", status: status, extra: extra))
+            await taskClosureInvalid("contradictory \(status): \(extra)") { _ = try await taskConsumerClient(script).get("t1") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskDetailedValidStatesRetainRawAndOptionalValues() async throws {
+        let error = #","error":{"code":-32001,"message":"failed","data":{"reason":"fixture"}}"#
+        let rows: [(TaskSnapshot.Status, String)] = [
+            (.working, snapshot("t1", status: "working").replacingOccurrences(of: #","pollIntervalMs":50"#, with: "")),
+            (.inputRequired, snapshot("t1", status: "input_required", extra: #","inputRequests":{}"#)),
+            (.completed, snapshot("t1", status: "completed", extra: "," + taskConsumerResult)),
+            (.failed, snapshot("t1", status: "failed", extra: error)),
+            (.cancelled, snapshot("t1", status: "cancelled"))
+        ]
+        for (status, raw) in rows {
+            let script = taskClosureGet(raw)
+            let task = try await taskConsumerClient(script).get("t1")
+            let expected = try taskConsumerJSON(raw)
+            #expect(task.status == status && task.taskId == "t1")
+            #expect(task.raw == expected)
+            #expect(task.ttlMs == nil && script.count == 1)
+            switch status {
+            case .working: #expect(task.pollIntervalMs == nil)
+            case .inputRequired: #expect(task.inputRequests?.isEmpty == true)
+            case .completed: #expect(task.result?.text == "finished")
+            case .failed:
+                #expect(task.error?.code == -32001 && task.error?.message == "failed")
+                #expect(task.error?.data?.objectValue?["reason"]?.stringValue == "fixture")
+            case .cancelled: #expect(task.result == nil && task.error == nil)
+            }
+        }
+    }
+
+    @Test func taskCreationPreservesMinimalHandleWithoutDemandingDetailedFields() async throws {
+        let raw = snapshot("t1", status: "working", resultType: "task")
+        let script = TaskConsumerScript([.init("tools/call", name: "start", params: #"{"name":"start"}"#,
+            frames: [taskReply(raw)])])
+        guard case .task(let task) = try await taskConsumerClient(script).callTool("start") else {
+            Issue.record("expected a minimal Task handle"); return
+        }
+        let expected = try taskConsumerJSON(raw)
+        #expect(task.raw == expected && task.status == .working)
+        #expect(task.result == nil && task.error == nil && task.inputRequests == nil)
+        #expect(script.count == 1)
+    }
+
+    @Test func taskRequestsRejectNonCompleteExtensionAcknowledgements() async throws {
+        let wrong = #"{"resultType":"task"}"#
+        let script = TaskConsumerScript([
+            .init("tasks/get", name: "t1", params: #"{"taskId":"t1"}"#,
+                frames: [taskReply(snapshot("t1", status: "working", resultType: "task"))]),
+            .init("tasks/update", name: "t1", params: #"{"taskId":"t1","inputResponses":{}}"#, frames: [taskReply(wrong)]),
+            .init("tasks/cancel", name: "t1", params: #"{"taskId":"t1"}"#, frames: [taskReply(wrong)])
+        ])
+        let tasks = taskConsumerClient(script)
+        await taskClosureInvalid("tasks/get discriminator") { _ = try await tasks.get("t1") }
+        await taskClosureInvalid("tasks/update discriminator") { try await tasks.update("t1", inputResponses: taskConsumerJSON("{}")) }
+        await taskClosureInvalid("tasks/cancel discriminator") { try await tasks.cancel("t1") }
+        #expect(script.count == 3)
+    }
+
+    @Test func taskFollowRejectsMalformedDetailedEventBeforeHostCallback() async throws {
+        let script = TaskConsumerScript([.init("subscriptions/listen", params: #"{"notifications":{"taskIds":["t1"]}}"#,
+            frames: [taskAck(#"["t1"]"#), taskEvent("t1", status: "completed", extra: #","result":null"#), taskClose])])
+        let updates = Mutex(0)
+        await taskClosureInvalid("completed notification without result object") {
+            _ = try await taskConsumerClient(script).follow(["t1"]) { _ in updates.withLock { $0 += 1 } }
+        }
+        #expect(updates.withLock { $0 } == 0)
+        #expect(script.count == 1)
+    }
+
+    @Test func taskFollowRejectsTerminalRegressionBeforeCallbackWhileAnotherTaskIsPending() async throws {
+        let completed = taskEvent("t1", status: "completed", extra: "," + taskConsumerResult)
+        let later = [
+            taskEvent("t1", status: "working"),
+            taskEvent("t1", status: "failed", extra: #","error":{"code":-32001,"message":"changed"}"#),
+            taskEvent("t1", status: "completed", extra: #","result":{"resultType":"complete","content":[{"type":"text","text":"changed"}]}"#)
+        ]
+        for invalid in later {
+            let script = TaskConsumerScript([.init("subscriptions/listen",
+                params: #"{"notifications":{"taskIds":["t1","t2"]}}"#,
+                frames: [taskAck(#"["t1","t2"]"#), completed, invalid,
+                         taskEvent("t2", status: "completed", extra: "," + taskConsumerResult), taskClose])])
+            let updates = Mutex<[String]>([])
+            await taskClosureInvalid("changed terminal task") {
+                _ = try await taskConsumerClient(script).follow(["t1","t2"]) { task in
+                    updates.withLock { $0.append(task.taskId + ":" + task.status.rawValue) }
+                }
+            }
+            #expect(updates.withLock { $0 } == ["t1:completed"])
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskFollowAllowsIdenticalTerminalReplayWhileAnotherTaskIsPending() async throws {
+        let completed = taskEvent("t1", status: "completed", extra: "," + taskConsumerResult)
+        let script = TaskConsumerScript([.init("subscriptions/listen",
+            params: #"{"notifications":{"taskIds":["t1","t2"]}}"#,
+            frames: [taskAck(#"["t1","t2"]"#), completed, completed,
+                     taskEvent("t2", status: "completed", extra: "," + taskConsumerResult), taskClose])])
+        let result = try await taskConsumerClient(script).follow(["t1","t2"])
+        #expect(Set(result.keys) == ["t1","t2"])
+        #expect(result.values.allSatisfy { $0.status == .completed && $0.result?.text == "finished" })
+        #expect(script.count == 1)
+    }
+}
