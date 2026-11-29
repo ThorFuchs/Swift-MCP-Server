@@ -432,3 +432,177 @@ failure or missing receipt remains inconclusive. A native scoped
 PASS will not finish A2.3: remaining boundary and API-freeze decisions,
 full native Debug/Release, current-main requalification and external
 HTTP gates remain. No PR, merge, release or public API change here.
+
+
+## A2.3.6 — remaining extension boundary contracts (2026-11-29)
+
+[Native GREEN2 accepted](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7255257415):
+`d1c6468216cefdbbecfa098298ed8c4cf81a2ff1`, tree `5efa711934120629f1974014b34eeb024daec2fe`.
+Original archive `core-a23-skills-green2-prkUX2at.tar.gz`, 52,364 bytes,
+SHA-256 `fbaaf648dd64cfd0c1467183b56bc1af6355de84c28099c29b41cace91d792b9`.
+Reopened archive for this step: digest, seven zero command/tee exits
+and integrity PASS summary match. Accepted focused 47/47, all six
+original defects have native regression witnesses. Keep the isolated
+baseline; main at preparation `1b44c3c91d9f1ce128401e3ba2679555c11ab700`
+contains A2.2b.2, whose integration qualification is separate.
+
+### Authority and scope
+
+Use retained Tasks and Skills extension overviews (blobs
+`323ef4abdb885e6a634ec06721203ea34b684ba8` and
+`926b4c55719c47624d94eda3df34e2a1dc98e3d0`), server TaskSchemas
+`f54bbc92c95780d67f959466f35558ebcfaf605f` and SkillProtocol
+`02a78e15a9808001a75fcd39ec5e0d905d55c374`, public SDK contracts,
+and exact Swift-JSON 1.9.0 APIs. The overviews are retained references,
+not a claim to have audited every external extension revision.
+The SDK must distinguish base Task handles from DetailedTask results
+and notifications: do not require detailed payloads on an ordinary
+creation handle. A detailed completed task has a tool result; failed
+has JSON-RPC error; input_required has a map (empty allowed). Reject
+inconsistent known fields and malformed optional values instead of
+silently projecting them to nil. These typed rejection policies are
+explicit local SDK policies. Keep Core's generic result handling and
+legacy missing-resultType compatibility. Do not impose extra
+requirements on unknown metadata or interpret arbitrary extensions.
+
+TaskSnapshot currently checks taskId/status/createdAt/lastUpdatedAt
+but silently projects malformed ttlMs/pollIntervalMs/statusMessage,
+wraps arbitrary result as ToolResult and defaults missing error
+message. get/update/cancel do not independently check complete
+discriminator. FollowState checks membership but retains terminal
+snapshots with no transition check; when another agreed task remains
+pending, a later conflicting state can be exposed or overwrite a final.
+Tests observe these paths through public API and finite transport
+scripts; no production change before a native RED.
+
+### A2.3.6a: Tasks state and terminal boundary suite
+
+[Tests-first commit b655d7a](https://github.com/ThorFuchs/Swift-MCP-Server/commit/b655d7a369d6079980c3d26cf5e41a5da15f56ce).
+All 12 GREEN1 public Tasks functions byte-identical prefix; existing
+five Tasks integration tests unchanged.
+
+| Function | Acceptance | Predicted baseline |
+| --- | --- | --- |
+| taskStateRejectsMalformedRequiredAndOptionalFields | missing/invalid ttl, invalid optional poll interval and status message rejected | RED |
+| taskDetailedCompletedStateRejectsMissingOrMalformedResult | missing/null/scalar, missing/wrong content, wrong nested result discriminator | RED |
+| taskDetailedFailedStateRejectsMissingOrMalformedError | required error object, integral code and string message; malformed variants rejected | RED |
+| taskDetailedStateRejectsContradictoryPayloadsAndMalformedInputMap | reject state-inconsistent payloads and absent/malformed detailed input map | RED |
+| taskDetailedValidStatesRetainRawAndOptionalValues | all five detailed statuses including empty input map, null ttl and absent poll hint | PASS |
+| taskCreationPreservesMinimalHandleWithoutDemandingDetailedFields | valid base Task remains a handle, no speculative poll | PASS |
+| taskRequestsRejectNonCompleteExtensionAcknowledgements | get/update/cancel cannot interpret task result as completed extension response | RED |
+| taskFollowRejectsMalformedDetailedEventBeforeHostCallback | null detailed terminal payload never reaches callback | RED |
+| taskFollowRejectsTerminalRegressionBeforeCallbackWhileAnotherTaskIsPending | once t1 terminal, reject observed status rollback, other terminal status or conflicting result; t2 still pending, no scheduling-based race | RED |
+| taskFollowAllowsIdenticalTerminalReplayWhileAnotherTaskIsPending | identical repeated terminal frame is safe, both finals returned | PASS |
+
+Scope: no global history across independent get calls, no polling
+deadline changes or cross-context task retention. No requirement to
+reject identical repeats or guarantee delivery of frames after local
+completion cancels the listener. Full nested CallToolResult and
+input-request schema admission beyond these tested shapes,
+unrepresentable numeric fields in existing Int? public projections,
+minimal terminal creation handle completion, input-key identity and
+cancellation versus remote cancel remain explicit follow-up decisions;
+do not claim blanket Task conformance from these functions alone.
+
+### A2.3.6b: Skills manifest and file boundary suite
+
+[Tests-first commit 62df1f1](https://github.com/ThorFuchs/Swift-MCP-Server/commit/62df1f14f8a543086962c8923ffc0829d4c86d4a).
+SkillEntry currently accepts an absent root URI in the manifest,
+duplicate file URI records and frontmatter lacking required name or
+description. SkillsClient.fetch selects first String-equal entry and
+first String-equal returned resource. Exact byte identity is necessary
+for manifest membership; different canonical spellings may identify
+different files. Refuse ambiguous duplicate exact matching contents
+rather than selecting whichever one arrives first. Other valid
+resource contents in the same read remain allowed. Root/digest
+fixtures and no-prefetch counts distinguish actual public exposure
+from exhausted fake transport. Do not move the existing typed
+unsupportedDigest verification to a different error category or
+stage by accident; original tampering witnesses remain.
+
+| Function | Acceptance | Predicted baseline |
+| --- | --- | --- |
+| skillsManifestRejectsMissingRootBeforeReturningMetadata | list/get reject empty or missing exact root manifest without reads | RED |
+| skillsManifestRejectsDuplicateExactFileURIs | reject identical or conflicting duplicate exact URIs in fixed manifest | RED |
+| skillsMetadataRequiresStringNameAndDescriptionAndNonemptyFileURI | required frontmatter string fields and nonempty manifest URI | RED |
+| skillsFileRejectsUnlistedCanonicalAliasBeforeWireRead | no read for byte-distinct unlisted alias even if digest would match | RED |
+| skillsFileRejectsCanonicalAliasInResourceResponse | reject response that matches only under Swift String equality | RED |
+| skillsManifestKeepsByteDistinctPathsWithIndependentDigests | correctly resolve both canonically equivalent but byte-distinct paths to their different digests | RED |
+| skillsFileRejectsAmbiguousDuplicateMatchingContents | reject conflicting exact matching contents instead of selecting first | RED |
+| skillsFileSelectsExactUniqueContentAmongOtherResources | valid multi-resource response, unique exact target verified | PASS |
+| skillsRejectsVerifiedButInvalidUTF8OrMalformedFrontmatter | matching byte digest is insufficient; invalid UTF-8/YAML typed rejection | PASS |
+| skillsMatchingDecimalFrontmatterUsesExistingYAMLJSONProjection | valid YAML 0.1 equals existing server's JSON decimal projection | RED |
+| skillsDecimalFrontmatterDoesNotAcceptDistinctNumberRoundedToSameDouble | reject distinct admitted decimal even when binary64 rounding would coincide | PASS |
+
+The Unicode fixtures test exact decoded string identity through
+the existing SDK, not IRI syntax or normalization policy. An
+upstream resource validation refusal does not demonstrate the
+intended membership behavior. Retain raw logs and classify actual
+error categories. The pinned Swift-JSON JSONValueEncoder.floating
+uses String(describing: value) parsed as exact decimal, whereas
+SkillsClient.matches uses JSONNumber.doubleValue() whose default
+policy is exact mathematical conversion; a valid encoded 0.1 can
+fail to round-trip through that comparison. Do not fix this by
+arbitrary rounded equality; match the existing parser/encoder
+representation, not an expanded YAML decimal precision promise.
+No parser or Swift-JSON dependency change.
+
+### Isolated frontmatter safety witness
+
+`PublicSkillsFrontmatterSafetyCases.skillsRejectsByteDistinctTopLevelFrontmatterKeyWithoutTrapping`:
+both supplied values include matching required name/description.
+Declared top-level key is precomposed café; verified markdown
+contains decomposed cafe + combining acute. Independent digest/size
+fixtures ensure matching content bytes reach verification. Pinned
+JSONObject subscript uses exact JSONKey identity, while
+SkillsClient.mismatch compares key sets as Swift String then force
+unwraps object[key]. Hypothesis: nil unwrap trap rather than typed
+frontmatterMismatch. Require typed rejection without returning
+content as GREEN. Execute separately, after all ordinary tests,
+with core dumps disabled. Exact named start and stderr marker
+A236_FRONTMATTER_KEY_WITNESS precede load. If it traps, preserve
+the actual fatal diagnostic and stack evidence; only a reviewer
+can accept a specific source-attributed trap as a defect witness.
+A generic crash, absent marker, compile failure, timeout or unrelated
+error is inconclusive; do not count this as an ordinary semantic RED.
+
+### Test conservation and authoring
+
+Four previously warned nested try #require cursor calls have been
+hoisted into a local requiredCursor immediately before their original
+call (three Core, one Skills), preserving every predicate, cursor and
+request. Separate test-only commits 5858482 and 939ed92; inverse
+substitution reconstructs the original GREEN2 test prefix. The last
+commit also changes only the new safety witness marker to stderr.
+All 47 previous function names and production/fixture blobs remain.
+New test functions: 10 Tasks + 11 ordinary Skills + 1 isolated
+Skills safety witness. 51 Task JSON literals/fragments and 27 static
+Skills JSON literals parsed during authoring; five new known byte
+vectors independently SHA-256 checked (canonical key, decimal,
+malformed YAML, invalid UTF-8 and alternate binary). Remote test
+sources read back after each commit. Native SwiftPM compilation
+and execution NOT_RUN. Container cannot resolve GitHub; no full
+local checkout or full SDK typecheck claimed.
+
+### Native RED3 gate
+
+Seven retained GREEN2 Debug legs (47 expected PASS), new
+PublicTasksStateClosureCases (10), new PublicSkillsManifestClosureCases
+(11), separate PublicSkillsFrontmatterSafetyCases (1).
+69 planned functions total; 68 ordinary functions with static
+expectation 53 PASS / 15 RED, plus one separately evaluated safety
+witness. Predictions are not measurements. Each ordinary function
+must have its own start and terminal receipt, builds complete,
+and stage exits must match actual failures. All seven retained
+GREEN2 legs must still pass. Record actual outcomes even when they
+differ from prediction. Runner never calls a crash GREEN or
+silently converts a compile failure into semantic RED. Require
+exact source hashes, clean state and six dependency verifications
+after every leg and at finish. Native test-only candidate; no
+production/transport/API/dependency/reference edits, PR, merge,
+tag or release authorization. Further boundary/ownership questions
+(e.g. originating-client binding for LoadedSkill, exact frontmatter
+key sets and numeric projection at nested levels, scheme/profile
+policy, digest grammar and maximum-size admission) remain explicit
+scope decisions; coordinate A2.2d and #30. Review native evidence
+then make only demonstrated or specifically authorized fixes.
