@@ -793,3 +793,99 @@ integrity, original test conservation and raw receipts. Runner
 nonzero due only to remaining REDs; review required. Full nested
 validation, release, current-main, optimized, cross-platform and
 external HTTP gates are not evaluated. No PR, merge or tag.
+
+
+## GREEN3c — Skills fixed-manifest and numeric integrity
+
+[Native GREEN3b accepted](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7264508524):
+`bbda6cd193c01db665516eafc793f05afae635bc`, tree `dcdc28ee96d310b0779040e72d5cc5d9f3c633ee`.
+Reopened original uploaded archive
+`core-a236-task-state-green3b-j0qFJWkC.tar(1).gz`, 109,929 bytes,
+SHA-256 `04598cef4f8cfb0ef7961d02a9caf1bbe5ac2a6598ff327027ba5ac513c352ca`.
+Rechecked all eight archived current Git blobs, stage exits, summary,
+named-receipt report (80 functions, 72 PASS / 8 RED), equal dependency
+hash receipts. Accepted eight Skills groups / 26 issues; all 33
+Task functions and the original frontmatter safety witness passed.
+Keep the isolated base for this correction.
+
+### Test-first scope and production correction
+
+[Tests e8e6bc4](https://github.com/ThorFuchs/Swift-MCP-Server/commit/e8e6bc423625908c7947c1e7a0a647ef830fb299)
+precede [production 37b9d57](https://github.com/ThorFuchs/Swift-MCP-Server/commit/37b9d57d810fd72ac2f46abda7718a20e93121de).
+Only SkillsClient.swift changes in production, exact blob
+`b4287f579cb263a978bdb250b80ba81fb64641e7`. Preserve all original 80
+functions; append five tests to the exact existing Skills test prefix
+(new blob `838f7f1cfac99cf136370b349285ca98d90e7ec9`).
+
+- Metadata admission: require string name and description in
+  frontmatter, nonempty file URI, exactly one root manifest entry
+  matching the skill URI by exact decoded bytes, no duplicate exact
+  URI entries. Use the existing Swift-JSON JSONKey identity for the
+  manifest set. Preserve file order, original raw fields, valid
+  distinct canonical spellings and fixed-manifest policy. This is not
+  URI syntax/path normalization or a new scheme/size policy. Do not
+  move existing unsupportedDigest rejection from load/file into
+  metadata admission. The historical tampering tests remain unchanged.
+- File selection: before readResource, require exact UTF-8 manifest
+  membership. No listed identity => the existing notListed error
+  without a wire read. Select exactly one matching returned resource
+  by its URI bytes; zero => existing missingContent; more than one =>
+  ClientError.invalidResponse("ambiguous skill resource contents"),
+  even if contents are identical. Other distinct resource entries
+  may coexist; no fallback to a canonically equivalent alias.
+  Size, digest, UTF-8 and YAML verification remain unchanged.
+  This is correlation within the retained manifest, not host approval
+  or server-origin authentication.
+- Numeric comparison: the existing Frontmatter parser represents a
+  decimal as Double. Convert that already-projected value with pinned
+  Swift-JSON 1.9.0 JSONNumber.fromFiniteDouble, then compare the
+  exact admitted JSONNumber values. The pinned converter parses
+  String(value) and the native JSONValueEncoder.floating parses
+  String(describing: value). Match the existing encoder projection,
+  not the original unbounded YAML lexeme, and never round received
+  JSON to binary64 for equality. Nonfinite projection fails closed.
+  Keep the existing integer and recursive exact-key comparisons.
+  Do not claim arbitrary-precision YAML parsing or change the parser.
+
+### Additional public admission controls
+
+| Function | Acceptance |
+| --- | --- |
+| skillsRejectsCanonicalAliasInPlaceOfExactManifestRoot | reject root alias on list/get without prefetch |
+| skillsFileRejectsEvenIdenticalDuplicateExactResourceContents | reject duplicate exact matches even if bytes agree |
+| skillsSelectsExactContentEvenWhenCanonicalAliasArrivesFirst | choose the unique exact resource rather than earlier alias |
+| skillsComparesNestedDecimalProjectionsExactlyWithoutBinaryRounding | accept six equivalent decimal projections in a nested array, reject distinct decimal with same binary64 rounding |
+| skillsRejectsNonfiniteYAMLNumericProjectionWithoutTrapping | reject nonfinite YAML projection with typed verification error |
+
+Five appended functions not separately executed natively on GREEN3b;
+the primary eight failure groups have accepted RED3/GREEN3a/GREEN3b
+evidence. Both changed Swift files reconstructed from archived GREEN3b,
+matching their remote Git blob identities independently. Swift 6.2.1
+Linux syntax checks PASS. Eleven static JSON literals parse.
+Two new byte/digest vectors independently checked (123 and 67 bytes).
+Local Swift Double string-projection controls for six values agree
+with an independent Python exact Decimal comparison; the adjacent
+decimal counterexample rounds to the same Double yet differs as a
+decimal; nonfinite exponent detected. These are isolated authoring
+checks, not Swift-JSON package execution, full SDK typecheck or native
+test evidence.
+
+### Native scoped gate
+
+Thirteen separately logged locked Debug legs: all twelve GREEN3b
+groups plus five PublicSkillsManifestAdmissionCases before the isolated
+frontmatter witness. Expect 85 named functions, 85 PASS / zero RED,
+including all 33 Task functions, original 47 GREEN2 controls and
+the original safety witness. Preserve exact source and dependency
+integrity, original assertions and fixture bytes. No crash or missing
+receipt acceptable. Native NOT_RUN. Runner exit zero only with
+the complete expected focused matrix; reviewer acceptance still required.
+This is the final planned correction of currently reproduced failure
+groups, not release closure. Remaining scope decisions (including
+full nested schemas, exact input-key ownership, terminal creation
+completion, origin/approval, public Equatable and API-freeze contracts)
+must be accounted for separately; do not silently close them.
+Current-main integration, complete Debug/Release, native cross-platform
+and HTTP gates remain open. No production changes outside SkillsClient,
+no dependency, public signature, parser, transport, reference or main
+changes, no PR, merge, tag or release authorization.
