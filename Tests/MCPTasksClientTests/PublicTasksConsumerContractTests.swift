@@ -440,3 +440,107 @@ private func taskClosureGet(_ result: String) -> TaskConsumerScript {
         #expect(script.count == 1)
     }
 }
+
+// GREEN3b — public projection limits and base/detailed admission controls.
+@Suite(.serialized) struct PublicTasksAdmissionCases {
+    @Test func taskStateRejectsUnrepresentableIntegerProjections() async throws {
+        let valid = snapshot("t1", status: "working")
+        let huge = "9223372036854775808"
+        for (label, result) in [
+            ("ttl overflow", valid.replacingOccurrences(of: #""ttlMs":null"#, with: "\"ttlMs\":" + huge)),
+            ("poll overflow", valid.replacingOccurrences(of: #""pollIntervalMs":50"#, with: "\"pollIntervalMs\":" + huge)),
+            ("error code overflow", snapshot("t1", status: "failed", extra: #","error":{"code":\#(huge),"message":"failed"}"#))
+        ] {
+            let script = taskClosureGet(result)
+            await taskClosureInvalid(label) { _ = try await taskConsumerClient(script).get("t1") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskStatePreservesRepresentableIntegralValuesAndLegacyCompletion() async throws {
+        let raw = snapshot("t1", status: "working")
+            .replacingOccurrences(of: #""resultType":"complete","#, with: "")
+            .replacingOccurrences(of: #""ttlMs":null"#, with: #""ttlMs":0.0"#)
+            .replacingOccurrences(of: #""pollIntervalMs":50"#, with: "\"pollIntervalMs\":" + String(Int.max))
+        let script = taskClosureGet(raw)
+        let state = try await taskConsumerClient(script).get("t1")
+        #expect(state.ttlMs == 0)
+        #expect(state.pollIntervalMs == Int.max)
+        #expect(state.raw.objectValue?["resultType"]?.stringValue == "complete")
+        #expect(script.count == 1)
+    }
+
+    @Test func taskCreationAllowsMinimalHandlesButRejectsMalformedPresentDetails() async throws {
+        // A creation handle need not be a DetailedTask, even when already
+        // terminal or input_required. Do not manufacture details.
+        for status in [TaskSnapshot.Status.completed, .failed, .inputRequired, .cancelled] {
+            let raw = snapshot("t1", status: status.rawValue, resultType: "task")
+            let script = TaskConsumerScript([.init("tools/call", name: "start", params: #"{"name":"start"}"#,
+                frames: [taskReply(raw)])])
+            guard case .task(let task) = try await taskConsumerClient(script).callTool("start") else {
+                Issue.record("expected minimal task handle"); continue
+            }
+            #expect(task.status == status)
+            #expect(task.result == nil && task.error == nil && task.inputRequests == nil)
+            #expect(script.count == 1)
+        }
+        for (status, extra) in [
+            ("completed", #","result":null"#),
+            ("failed", #","error":{"code":-32001}"#),
+            ("input_required", #","inputRequests":null"#),
+            ("working", "," + taskConsumerResult)
+        ] {
+            let raw = snapshot("t1", status: status, resultType: "task", extra: extra)
+            let script = TaskConsumerScript([.init("tools/call", name: "start", params: #"{"name":"start"}"#,
+                frames: [taskReply(raw)])])
+            await taskClosureInvalid("malformed creation detail") { _ = try await taskConsumerClient(script).callTool("start") }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func taskDetailedToolResultPreservesLegacyDiscriminatorAndArbitraryStructuredJSON() async throws {
+        // Core's compatibility rule for absent resultType also applies to
+        // the embedded ToolResult view; structuredContent may be any JSON.
+        let extra = #","result":{"content":[],"isError":true,"structuredContent":[1,null,false]}"#
+        let script = taskClosureGet(snapshot("t1", status: "completed", extra: extra))
+        let state = try await taskConsumerClient(script).get("t1")
+        let expected = try taskConsumerJSON("[1,null,false]")
+        #expect(state.result?.resultType == "complete")
+        #expect(state.result?.isError == true)
+        #expect(state.result?.structuredContent == expected)
+        #expect(script.count == 1)
+        let invalid = taskClosureGet(snapshot("t1", status: "completed", extra: #","result":{"resultType":"complete","content":[],"isError":null}"#))
+        await taskClosureInvalid("invalid tool error flag") { _ = try await taskConsumerClient(invalid).get("t1") }
+        #expect(invalid.count == 1)
+    }
+
+    @Test func taskFollowRejectsResultDiscriminatorOnDetailedNotification() async throws {
+        let script = TaskConsumerScript([.init("subscriptions/listen", params: #"{"notifications":{"taskIds":["t1"]}}"#,
+            frames: [taskAck(#"["t1"]"#), taskEvent("t1", status: "completed", extra: "," + taskConsumerResult + #","resultType":"complete""#), taskClose])])
+        let updates = Mutex(0)
+        await taskClosureInvalid("notification discriminator") {
+            _ = try await taskConsumerClient(script).follow(["t1"]) { _ in updates.withLock { $0 += 1 } }
+        }
+        #expect(updates.withLock { $0 } == 0)
+        #expect(script.count == 1)
+    }
+
+    @Test func taskFollowAcceptsTerminalReplayWithDifferentEnvelopeMetadata() async throws {
+        let first = taskEvent("t1", status: "completed", extra: "," + taskConsumerResult)
+        let replay = first.replacingOccurrences(of: #""io.modelcontextprotocol/subscriptionId":@ID@"#,
+            with: #""io.modelcontextprotocol/subscriptionId":@ID@,"example.org/trace":"replay""#)
+        #expect(first != replay)
+        let script = TaskConsumerScript([.init("subscriptions/listen",
+            params: #"{"notifications":{"taskIds":["t1","t2"]}}"#,
+            frames: [taskAck(#"["t1","t2"]"#), first, replay,
+                     taskEvent("t2", status: "completed", extra: "," + taskConsumerResult), taskClose])])
+        let updates = Mutex<[String]>([])
+        let finals = try await taskConsumerClient(script).follow(["t1","t2"]) { task in
+            updates.withLock { $0.append(task.taskId) }
+        }
+        #expect(Set(finals.keys) == ["t1","t2"])
+        #expect(finals.values.allSatisfy { $0.status == .completed && $0.result?.text == "finished" })
+        #expect(updates.withLock { $0 } == ["t1","t1","t2"])
+        #expect(script.count == 1)
+    }
+}
