@@ -274,6 +274,7 @@ public actor Client {
                 try await Self.dispatch(notification, params: object["params"], raw: message, token: token, validator: validator,
                                         onProgress: onProgress, onLog: onLog, onEvent: onEvent, subscription: subscription)
             }
+            try Task.checkCancellation()
             guard let response = final.withLock({ $0 })?.objectValue else { throw ClientError.noResponse }
             if let error = response["error"] {
                 let failure = try Self.serverError(error)
