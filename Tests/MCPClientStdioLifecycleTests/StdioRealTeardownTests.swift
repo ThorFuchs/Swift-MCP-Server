@@ -76,7 +76,7 @@ private func listenFrame(_ bytes: Data, id: Int) throws -> String {
     case "notifications/subscriptions/acknowledged":
         #expect(object["id"] == nil)
         #expect(params?["_meta"]?.objectValue?[subscription] == expected)
-        #expect(params?["notifications"]?.objectValue?["toolsListChanged"] == .bool(true))
+        #expect(params?["notifications"]?.objectValue?["toolsListChanged"]?.booleanValue == true)
         return "ack"
     case "notifications/cancelled":
         #expect(object["id"] == nil)
@@ -121,7 +121,7 @@ private func listenFrame(_ bytes: Data, id: Int) throws -> String {
             #expect(ended == "providers=0 subscriptions=0")
             let recovered = try await client.callTool("echo").text
             #expect(recovered == "世界\nhello")
-            print("A22B3C_PROVIDER joined=true live-recovery=true")
+            print("A22B3C_PROVIDER exited=true live-recovery=true")
         }
         let provider = log.lines.filter { $0.hasPrefix("A22B3C_PROVIDER_") }
         #expect(provider == ["A22B3C_PROVIDER_ENTER", "A22B3C_PROVIDER_CANCELLED", "A22B3C_PROVIDER_EXIT remaining=0"])
