@@ -84,8 +84,8 @@ only actual reproducible failures.
 
 [ClientSamplingContractTests.swift](../../Tests/MCPClientTests/ClientSamplingContractTests.swift),
 commit `a3e2fcec6e2ffcc36534e763525635f5d445ea49`, Git blob 9ed05f4c7a84eaf4b0abf6db15c7459f7822d6b3,
-203 lines, 16 named functions. Each of 41 labels is executed on
-ordinary MRTR and direct answerInputRequests (82 labelled receipts).
+203 lines, 16 named functions. Each of 38 labels is executed on
+ordinary MRTR and direct answerInputRequests (76 labelled receipts).
 Static prediction 11 controls PASS, 5 RED functions; 26 predicted
 RED labelled path cases. Actual native outcomes may differ.
 
@@ -142,7 +142,7 @@ macOS 27 ARM64, locked graph:
 
 Preserve actual candidate/tree, source/dependency bytes and hashes,
 static pins, raw log, command/tee exits, all 16 named starts and
-terminal receipts plus all 82 unique label/path case receipts. Review
+terminal receipts plus all 76 unique label/path case receipts. Review
 actual RED and controls, including raw/typed assertion diagnostics;
 a missing case, build failure, fixture exhaustion or failed control
 is not accepted RED. Do not accept RED from a nonzero exit alone.
