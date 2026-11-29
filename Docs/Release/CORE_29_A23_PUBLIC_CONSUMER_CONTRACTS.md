@@ -320,3 +320,115 @@ Existing historical redundant #require diagnostics are outside this
 fix; no assertion weakened. Proceed to Skills GREEN2 only after
 scoped native review. Full Debug/Release, HTTP and integration gates
 remain later requirements. No PR, merge, release or freeze decision.
+
+
+## GREEN2 — Skills consumer integrity
+
+[Native GREEN1 accepted](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7245833755):
+`0914b22fc329aee666c6e94cb510f88175d86dce`, tree `ad4b3c5cafe69bb597e9aa7e18051f0e1d3fe298`.
+Original archive `core-a23-tasks-green1-lAAz3wvV.tar.gz`, SHA-256
+`6cbedd057a560228cb49a8a0d4761fb6d3fcffdef5c0b2517a292e0e5d72fe52`.
+37 named functions, 34 PASS, exactly the remaining three Skills RED
+functions with four assertion issues. All 17 Tasks functions PASS.
+The original accepted GREEN1 archive was reopened and its digest,
+stage exits and integrity summary rechecked for this authoring step.
+Keep the original isolated base for this correction: main has since
+advanced with A2.2b.2 (`1b44c3c91d9f1ce128401e3ba2679555c11ab700`
+observed at the start). A later integration candidate must include and
+requalify the then-current main. No merge or rebase in GREEN2.
+
+### Minimal correction, evidence, and explicit policy
+
+- Boundary test commit [f93319c](https://github.com/ThorFuchs/Swift-MCP-Server/commit/f93319cf2db969a4829ed6aa53487d4ed6b64ae0)
+  precedes production [2243a0e](https://github.com/ThorFuchs/Swift-MCP-Server/commit/2243a0eb4b4de18690cdd6edf2ce0792ebce7670).
+  Seven additional functions; the original seven RED2 Skills tests are a
+  byte-identical prefix, not an unchanged whole blob.
+- The historical TamperingTransport list fixture lacked both cache
+  fields. The separate [fixture-only commit 62b2114](https://github.com/ThorFuchs/Swift-MCP-Server/commit/62b2114c9175d6842049c322ca844efe03e5fe59)
+  adds exactly `"ttlMs":0,"cacheScope":"private"` to its successful
+  metadata response, one replaced line; inverse replacement recovers
+  the original source. No assertion, digest, frontmatter, input or
+  resource-fetch behavior changed. Original three integration test
+  functions remain; real SkillCatalog.list/get already supply these
+  cache fields.
+- S1: SkillsClient.get checks returned entry URI against the requested
+  string by exact UTF-8 equality before returning the typed entry.
+  This is identifier correlation, not URI syntax validation or
+  origin/approval enforcement. No scheme normalization, implicit
+  substitution, new URI scheme support or resource fetching.
+- S2: validate the complete result discriminator and mandatory cache
+  fields before list/get projection. The retained Skills overview
+  (blob `926b4c55719c47624d94eda3df34e2a1dc98e3d0`) requires
+  resultType, ttlMs and cacheScope; the existing server SkillSchemas
+  (SkillProtocol.swift blob `02a78e15a9808001a75fcd39ec5e0d905d55c374`)
+  specifies complete, nonnegative integer ttlMs and public/private.
+  Strict rejection is an explicit SDK policy for these typed
+  extension results, not a claim that every MCP client MUST reject
+  absent or negative cache hints (general caching guidance provides
+  stale fallback). Client.request already normalizes a missing
+  resultType to complete for compatibility; preserve that behavior.
+  Explicit wrong type or non-complete terminal discriminators fail.
+  The generic Core MRTR engine is unchanged.
+- Use pinned Swift-JSON 1.9.0 (`f2a0d12da7028edfbcb0cb307f19a921a3a12d03`)
+  public JSONNumber.isInteger and isNegative; no Int or Double
+  conversion, no new limit beyond existing parsing budgets.
+  Equivalent integer spellings including negative zero are valid,
+  large integral values beyond UInt64 remain exact. Page.raw retains
+  the admitted JSON value, not necessarily original wire spelling.
+  No caching implementation added.
+- S3: absent list nextCursor means nil; present must be a String,
+  including empty, and remains opaque. Reject any nextCursor on
+  skills/get, consistent with the existing SkillSchemas.getResult
+  prohibition. Extra unknown fields otherwise remain in raw values.
+  No pagination helpers, automatic fetching, or cross-page cache.
+- Only MCPSkillsClient/SkillsClient.swift changes in production:
+  shared private completeEnvelope helper plus list/get checks.
+  Blob `e3ee9039abdf5ea5ab2d8de4bbb31c959870315a`.
+  TasksClient and all Tasks tests are unchanged from GREEN1.
+  Fixed-manifest behavior, load/file digest verification, raw views,
+  origin/approval, Unicode manifest/file-membership identity and
+  broader extension validation remain separate audit decisions.
+
+### Additional public boundary tests
+
+| Function | Acceptance |
+| --- | --- |
+| skillsGetRequiresByteExactURIIdentity | canonically equivalent but byte-distinct URI rejected before return |
+| skillsRejectInvalidCacheFieldsForListAndGet | ten malformed field combinations each on list/get, exact typed cache error |
+| skillsAcceptExactNonnegativeIntegralCacheHintsWithoutMachineIntegerLimit | six mathematical integer spellings incl -0, exponent and value above UInt64, both scopes, both methods, raw page and entry |
+| skillsRejectExplicitNonCompleteResultDiscriminators | task, other, numeric, null, boolean discriminator cannot reach typed completion |
+| skillsPreserveCoreLegacyResultTypeNormalization | absent discriminator remains normalized by Core, required cache hints still present |
+| skillsListRejectsPresentNonStringCursorsAndGetRejectsPagination | five nonstring list cursor cases, three prohibited get cursor cases |
+| skillsListPassesOpaqueCursorWithoutNormalizationOrPrefetch | exact returned Unicode and punctuation cursor, explicit second call only |
+
+These additional functions have not had a separate native RED run.
+The three primary defects have the prior accepted native RED2 and
+retained GREEN1 RED evidence. No fabricated native outcome for the
+additional tests.
+
+Authoring: reconstructed modified production and extended public
+test sources from the accepted GREEN1 archive, matching remote
+Git blobs `e3ee9039abdf5ea5ab2d8de4bbb31c959870315a` and
+`b37c5f003313ea512b8506ee76f6013d24c746ce`; both parse with
+Swift 6.2.1 Linux x86_64. Eight static JSON literals in the added
+test section parsed at authoring. Inspected the exact pinned
+Swift-JSON number API and server cache schema. Historical fixture
+remote blob `335d09a12a38a57a5908d746d87616ae7c5acf04` matches
+the single anchored replacement. Full native SDK typecheck and
+test execution NOT_RUN; syntax and source checks are not GREEN.
+
+### Native scoped GREEN2 acceptance
+
+Seven separately logged locked Debug legs on the exact candidate:
+Core public 13, Tasks original 7, Tasks boundaries 5, existing Tasks
+5, Skills original 7, Skills boundaries 7, existing Skills 3.
+All 47 functions must execute and pass, no retained RED. Preserve
+raw receipts, exact source and dependency integrity, original seven
+Skills tests and all Tasks sources/tests; verify fixture-only diff.
+The 47 are focused functions, not the complete Core test population
+(407 functions expected on this isolated baseline if only the
+27 original + 5 Tasks + 7 Skills additions are present). Any build
+failure or missing receipt remains inconclusive. A native scoped
+PASS will not finish A2.3: remaining boundary and API-freeze decisions,
+full native Debug/Release, current-main requalification and external
+HTTP gates remain. No PR, merge, release or public API change here.
