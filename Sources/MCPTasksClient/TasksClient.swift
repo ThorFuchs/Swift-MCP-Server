@@ -27,21 +27,75 @@ public struct TaskSnapshot: Sendable {
     public let inputRequests: JSONObject?
     public let raw: JSON
 
+    /// Validates a base Task and any detailed fields it actually carries.
+    /// Wire entry points that promise a DetailedTask also require its status-specific payload.
     public init(_ raw: JSON) throws {
+        try self.init(raw, requiresDetails: false)
+    }
+
+    fileprivate init(_ raw: JSON, requiresDetails: Bool) throws {
         guard let object = raw.objectValue, let taskId = object["taskId"]?.stringValue, !taskId.isEmpty,
               let status = object["status"]?.stringValue.flatMap(Status.init(rawValue:)),
-              let createdAt = object["createdAt"]?.stringValue, let lastUpdatedAt = object["lastUpdatedAt"]?.stringValue
+              let createdAt = object["createdAt"]?.stringValue, let lastUpdatedAt = object["lastUpdatedAt"]?.stringValue,
+              let ttl = object["ttlMs"]
         else { throw ClientError.invalidResponse("task") }
         self.taskId = taskId; self.status = status; self.createdAt = createdAt; self.lastUpdatedAt = lastUpdatedAt
-        statusMessage = object["statusMessage"]?.stringValue
-        ttlMs = try? object["ttlMs"]?.numberValue?.integer(as: Int.self)
-        pollIntervalMs = try? object["pollIntervalMs"]?.numberValue?.integer(as: Int.self)
-        result = object["result"].map(ToolResult.init)
-        if let error = object["error"]?.objectValue, let code = try? error["code"]?.numberValue?.integer(as: Int.self) {
-            self.error = (code, error["message"]?.stringValue ?? "", error["data"])
-        } else { error = nil }
-        inputRequests = object["inputRequests"]?.objectValue
+
+        if let message = object["statusMessage"] {
+            guard let text = message.stringValue else { throw ClientError.invalidResponse("task statusMessage") }
+            statusMessage = text
+        } else { statusMessage = nil }
+        ttlMs = ttl == .null ? nil : try Self.integer(ttl, field: "ttlMs", nonnegative: true)
+        if let poll = object["pollIntervalMs"] {
+            pollIntervalMs = try Self.integer(poll, field: "pollIntervalMs", nonnegative: true)
+        } else { pollIntervalMs = nil }
+
+        if let value = object["result"] {
+            guard status == .completed, let tool = value.objectValue, tool["content"]?.arrayValue != nil,
+                  tool["resultType"] == nil || tool["resultType"]?.stringValue == "complete",
+                  tool["isError"] == nil || tool["isError"]?.booleanValue != nil else {
+                throw ClientError.invalidResponse("task result")
+            }
+            result = ToolResult(value)
+        } else {
+            guard !requiresDetails || status != .completed else { throw ClientError.invalidResponse("completed task without result") }
+            result = nil
+        }
+
+        if let value = object["error"] {
+            guard status == .failed, let failure = value.objectValue, let code = failure["code"],
+                  let message = failure["message"]?.stringValue else {
+                throw ClientError.invalidResponse("task error")
+            }
+            error = (try Self.integer(code, field: "error.code", nonnegative: false), message, failure["data"])
+        } else {
+            guard !requiresDetails || status != .failed else { throw ClientError.invalidResponse("failed task without error") }
+            error = nil
+        }
+
+        if let value = object["inputRequests"] {
+            guard status == .inputRequired, let requests = value.objectValue else {
+                throw ClientError.invalidResponse("task inputRequests")
+            }
+            inputRequests = requests
+        } else {
+            guard !requiresDetails || status != .inputRequired else { throw ClientError.invalidResponse("task without inputRequests") }
+            inputRequests = nil
+        }
         self.raw = raw
+    }
+
+    // These existing public projections use Int. Refuse unrepresentable values
+    // instead of conflating conversion failure with null or absent fields.
+    private static func integer(_ value: JSON, field: String, nonnegative: Bool) throws -> Int {
+        guard let number = value.numberValue, number.isInteger, !nonnegative || !number.isNegative else {
+            throw ClientError.invalidResponse("task \(field)")
+        }
+        do { return try number.integer(as: Int.self) }
+        catch {
+            try Task.checkCancellation()
+            throw ClientError.invalidResponse("task \(field) not representable as Int")
+        }
     }
 }
 
@@ -97,7 +151,8 @@ public struct TasksClient: Sendable {
     /// `tasks/get`. Rejects a response whose task ID differs from the requested ID.
     public func get(_ taskId: String) async throws -> TaskSnapshot {
         try requireDeclaration()
-        let snapshot = try TaskSnapshot(try await client.request("tasks/get", params: [JSONMember("taskId", value: .string(taskId))], name: taskId))
+        let raw = try await completeRequest("tasks/get", params: [JSONMember("taskId", value: .string(taskId))], name: taskId)
+        let snapshot = try TaskSnapshot(raw, requiresDetails: true)
         guard snapshot.taskId.utf8.elementsEqual(taskId.utf8) else {
             throw ClientError.invalidResponse("task ID does not match request")
         }
@@ -107,14 +162,14 @@ public struct TasksClient: Sendable {
     /// `tasks/update` with responses by input key.
     public func update(_ taskId: String, inputResponses: JSON) async throws {
         try requireDeclaration()
-        _ = try await client.request("tasks/update", params: [JSONMember("taskId", value: .string(taskId)),
+        _ = try await completeRequest("tasks/update", params: [JSONMember("taskId", value: .string(taskId)),
                                                               JSONMember("inputResponses", value: inputResponses)], name: taskId)
     }
 
     /// `tasks/cancel`.
     public func cancel(_ taskId: String) async throws {
         try requireDeclaration()
-        _ = try await client.request("tasks/cancel", params: [JSONMember("taskId", value: .string(taskId))], name: taskId)
+        _ = try await completeRequest("tasks/cancel", params: [JSONMember("taskId", value: .string(taskId))], name: taskId)
     }
 
     // MARK: Waiting
@@ -180,7 +235,10 @@ public struct TasksClient: Sendable {
                     case .acknowledged(let agreed):
                         if try await state.agree(agreed) { signal.finish() }
                     case .notification(let method, let params) where method == "notifications/tasks":
-                        let snapshot = try TaskSnapshot(params)
+                        guard params.objectValue?["resultType"] == nil else {
+                            throw ClientError.invalidResponse("task notification resultType")
+                        }
+                        let snapshot = try TaskSnapshot(params, requiresDetails: true)
                         try await state.admit(snapshot)
                         await onUpdate?(snapshot)
                         if await state.record(snapshot) { signal.finish() }
@@ -205,6 +263,16 @@ public struct TasksClient: Sendable {
     }
 
     // MARK: Helpers
+
+    // Core normalizes an absent discriminator for compatibility; other
+    // extension results are not completed tasks/get, update or cancel replies.
+    private func completeRequest(_ method: String, params: [JSONMember], name: String) async throws -> JSON {
+        let raw = try await client.request(method, params: params, name: name)
+        guard raw.objectValue?["resultType"]?.stringValue == "complete" else {
+            throw ClientError.invalidResponse("\(method) resultType")
+        }
+        return raw
+    }
 
     private func requireDeclaration() throws {
         guard client.configuration.extensions[Self.extensionIdentifier] != nil else { throw TasksClientError.extensionNotDeclared }
@@ -260,6 +328,15 @@ private actor FollowState {
     func admit(_ snapshot: TaskSnapshot) throws {
         guard let agreed, agreed.contains(Array(snapshot.taskId.utf8)) else {
             throw ClientError.invalidResponse("task event outside acknowledged IDs")
+        }
+        if let prior = finals[snapshot.taskId] {
+            // Terminal state is immutable within this follow. Compare the
+            // known state fields, not subscription metadata or unknown fields.
+            let fields = ["status", "createdAt", "lastUpdatedAt", "statusMessage",
+                          "ttlMs", "pollIntervalMs", "result", "error", "inputRequests"]
+            guard fields.allSatisfy({ prior.raw.objectValue?[$0] == snapshot.raw.objectValue?[$0] }) else {
+                throw ClientError.invalidResponse("task changed after terminal state")
+            }
         }
     }
 
