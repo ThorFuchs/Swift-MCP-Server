@@ -154,3 +154,139 @@ private let skillRead = #"{"resultType":"complete","ttlMs":0,"cacheScope":"priva
         #expect(script.count == 1)
     }
 }
+
+// GREEN2 boundary witnesses. The original seven RED2 functions above
+// remain a byte-identical prefix of this file.
+@Suite(.serialized) struct PublicSkillsConsumerBoundaryCases {
+    @Test func skillsGetRequiresByteExactURIIdentity() async throws {
+        // Identity at the SDK string boundary; not a URI syntax conformance test.
+        let requested = "skill://caf\u{65}\u{301}/SKILL.md"
+        let other = "skill://caf\u{E9}/SKILL.md"
+        #expect(requested == other)
+        #expect(!requested.utf8.elementsEqual(other.utf8))
+        let result = skillGet.replacingOccurrences(of: skillURI, with: other)
+        let script = SkillConsumerScript([.init("skills/get",
+            #"{"uri":"skill://cafe\u0301/SKILL.md"}"#, result)])
+        let skills = SkillsClient(client: Client(transport: script))
+        await #expect(throws: ClientError.invalidResponse("skill URI does not match request")) {
+            _ = try await skills.get(requested)
+        }
+        #expect(script.count == 1)
+    }
+
+    @Test func skillsRejectInvalidCacheFieldsForListAndGet() async throws {
+        let invalid = [
+            #""cacheScope":"private""#,
+            #""ttlMs":0"#,
+            #""ttlMs":-1,"cacheScope":"private""#,
+            #""ttlMs":1.5,"cacheScope":"private""#,
+            #""ttlMs":"0","cacheScope":"private""#,
+            #""ttlMs":null,"cacheScope":"private""#,
+            #""ttlMs":true,"cacheScope":"private""#,
+            #""ttlMs":0,"cacheScope":"shared""#,
+            #""ttlMs":0,"cacheScope":null"#,
+            #""ttlMs":0,"cacheScope":true"#
+        ]
+        for fields in invalid {
+            let list = #"{"resultType":"complete",\#(fields),"skills":[\#(skillEntry)]}"#
+            let get = #"{"resultType":"complete",\#(fields),"skill":\#(skillEntry)}"#
+            let script = SkillConsumerScript([.init("skills/list", "{}", list),
+                .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, get)])
+            let skills = SkillsClient(client: Client(transport: script))
+            await #expect(throws: ClientError.invalidResponse("skills/list cache metadata")) {
+                _ = try await skills.list()
+            }
+            await #expect(throws: ClientError.invalidResponse("skills/get cache metadata")) {
+                _ = try await skills.get(skillURI)
+            }
+            #expect(script.count == 2)
+        }
+    }
+
+    @Test func skillsAcceptExactNonnegativeIntegralCacheHintsWithoutMachineIntegerLimit() async throws {
+        for ttl in ["0", "-0", "30", "1.0", "1e3", "18446744073709551616"] {
+            for scope in ["public", "private"] {
+                let list = #"{"resultType":"complete","ttlMs":\#(ttl),"cacheScope":"\#(scope)","skills":[\#(skillEntry)],"_meta":{"example.org/marker":7}}"#
+                let get = #"{"resultType":"complete","ttlMs":\#(ttl),"cacheScope":"\#(scope)","skill":\#(skillEntry)}"#
+                let script = SkillConsumerScript([.init("skills/list", "{}", list),
+                    .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, get)])
+                let skills = SkillsClient(client: Client(transport: script))
+                let expectedPage = try skillConsumerJSON(list)
+                let expectedEntry = try skillConsumerJSON(skillEntry)
+                let page = try await skills.list()
+                #expect(page.raw == expectedPage)
+                #expect(page.items.count == 1 && page.nextCursor == nil)
+                #expect(page.items.first?.raw == expectedEntry)
+                let entry = try await skills.get(skillURI)
+                #expect(entry.raw == expectedEntry && script.count == 2)
+            }
+        }
+    }
+
+    @Test func skillsRejectExplicitNonCompleteResultDiscriminators() async throws {
+        // Core may reject these itself; the public extension wrapper must not
+        // project any of them as a completed Skill result.
+        for discriminator in [#""task""#, #""other""#, "7", "null", "true"] {
+            let list = #"{"resultType":\#(discriminator),"ttlMs":0,"cacheScope":"private","skills":[\#(skillEntry)]}"#
+            let get = #"{"resultType":\#(discriminator),"ttlMs":0,"cacheScope":"private","skill":\#(skillEntry)}"#
+            let script = SkillConsumerScript([.init("skills/list", "{}", list),
+                .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, get)])
+            let skills = SkillsClient(client: Client(transport: script))
+            do { _ = try await skills.list(); Issue.record("non-complete list result accepted") }
+            catch ClientError.invalidResponse(_) {}
+            catch { Issue.record("unexpected list error: \(error)") }
+            do { _ = try await skills.get(skillURI); Issue.record("non-complete get result accepted") }
+            catch ClientError.invalidResponse(_) {}
+            catch { Issue.record("unexpected get error: \(error)") }
+            #expect(script.count == 2)
+        }
+    }
+
+    @Test func skillsPreserveCoreLegacyResultTypeNormalization() async throws {
+        let list = #"{"ttlMs":0,"cacheScope":"private","skills":[\#(skillEntry)]}"#
+        let get = #"{"ttlMs":0,"cacheScope":"private","skill":\#(skillEntry)}"#
+        let script = SkillConsumerScript([.init("skills/list", "{}", list),
+            .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, get)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let page = try await skills.list()
+        let expected = try skillConsumerJSON(#"{"resultType":"complete","ttlMs":0,"cacheScope":"private","skills":[\#(skillEntry)]}"#)
+        #expect(page.raw == expected)
+        #expect(page.items.count == 1)
+        let entry = try await skills.get(skillURI)
+        #expect(entry.uri == skillURI && script.count == 2)
+    }
+
+    @Test func skillsListRejectsPresentNonStringCursorsAndGetRejectsPagination() async throws {
+        for cursor in ["null", "false", "0", "[]", "{}"] {
+            let result = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","nextCursor":\#(cursor),"skills":[]}"#
+            let script = SkillConsumerScript([.init("skills/list", "{}", result)])
+            await #expect(throws: ClientError.invalidResponse("skills/list nextCursor")) {
+                _ = try await SkillsClient(client: Client(transport: script)).list()
+            }
+            #expect(script.count == 1)
+        }
+        // The retained SDK getResult schema explicitly forbids nextCursor.
+        for cursor in [#""""#, #""opaque""#, "null"] {
+            let result = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","nextCursor":\#(cursor),"skill":\#(skillEntry)}"#
+            let script = SkillConsumerScript([.init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, result)])
+            await #expect(throws: ClientError.invalidResponse("skills/get nextCursor")) {
+                _ = try await SkillsClient(client: Client(transport: script)).get(skillURI)
+            }
+            #expect(script.count == 1)
+        }
+    }
+
+    @Test func skillsListPassesOpaqueCursorWithoutNormalizationOrPrefetch() async throws {
+        let first = #"{"resultType":"complete","ttlMs":10,"cacheScope":"private","nextCursor":"a+b/%2F=\u0065\u0301","skills":[\#(skillEntry)]}"#
+        let last = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","skills":[]}"#
+        let script = SkillConsumerScript([.init("skills/list", "{}", first),
+            .init("skills/list", #"{"cursor":"a+b/%2F=\u0065\u0301"}"#, last)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let page = try await skills.list()
+        let cursor = try #require(page.nextCursor)
+        #expect(cursor.utf8.elementsEqual("a+b/%2F=e\u{301}".utf8))
+        #expect(script.count == 1)
+        let end = try await skills.list(cursor: cursor)
+        #expect(end.nextCursor == nil && end.items.isEmpty && script.count == 2)
+    }
+}
