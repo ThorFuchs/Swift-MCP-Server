@@ -621,3 +621,102 @@ private func expectSafetyMappingMismatch(_ fields: String, field expected: Strin
         #expect(script.count == 2)
     }
 }
+
+// GREEN3c — exact fixed-manifest membership and decimal projection.
+@Suite(.serialized) struct PublicSkillsManifestAdmissionCases {
+    @Test func skillsRejectsCanonicalAliasInPlaceOfExactManifestRoot() async throws {
+        let requested = "skill://cafe\u{301}/SKILL.md"
+        let alias = "skill://caf\u{E9}/SKILL.md"
+        #expect(requested == alias)
+        #expect(!requested.utf8.elementsEqual(alias.utf8))
+        let file = skillClosureFile(alias, size: 53, digest: "c754fc4d6fb2ab00364240592f63a8dc6b00881ba201a117c918bd9094eed013")
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [file])
+            .replacingOccurrences(of: skillURI, with: requested)
+        let script = SkillConsumerScript([
+            .init("skills/list", "{}", skillClosureList(entry)),
+            .init("skills/get", #"{"uri":"skill://cafe\u0301/SKILL.md"}"#, skillClosureGet(entry))
+        ])
+        let skills = SkillsClient(client: Client(transport: script))
+        await skillClosureInvalid("root alias list") { _ = try await skills.list() }
+        await skillClosureInvalid("root alias get") { _ = try await skills.get(requested) }
+        #expect(script.count == 2)
+    }
+
+    @Test func skillsFileRejectsEvenIdenticalDuplicateExactResourceContents() async throws {
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [skillClosureRoot, skillClosureSupport])
+        let response = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","contents":[{"uri":"skill://demo/data.bin","blob":"AAEC/w=="},{"uri":"skill://demo/data.bin","blob":"AAEC/w=="}]}"#
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/data.bin"}"#, response, name: supportURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        await skillClosureInvalid("identical duplicate matching contents") {
+            _ = try await skills.file(supportURI, of: loaded)
+        }
+        #expect(script.count == 3)
+    }
+
+    @Test func skillsSelectsExactContentEvenWhenCanonicalAliasArrivesFirst() async throws {
+        let requested = "skill://demo/cafe\u{301}.bin"
+        let entry = skillClosureEntry(skillClosureFrontmatter, files: [
+            skillClosureRoot, skillClosureFile(requested, size: 4, digest: skillClosureDigest)])
+        let response = #"{"resultType":"complete","ttlMs":0,"cacheScope":"private","contents":[{"uri":"skill://demo/caf\u00e9.bin","blob":"AAEC"},{"uri":"skill://demo/cafe\u0301.bin","blob":"AAEC/w=="}]}"#
+        let script = SkillConsumerScript(skillClosureLoadSteps(entry) + [
+            .init("resources/read", #"{"uri":"skill://demo/cafe\u0301.bin"}"#, response, name: requested)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        #expect(try await skills.file(requested, of: loaded) == [0,1,2,255])
+        #expect(script.count == 3)
+    }
+
+    @Test func skillsComparesNestedDecimalProjectionsExactlyWithoutBinaryRounding() async throws {
+        // Exact bytes contain six YAML Double values, including exponent,
+        // negative zero and an adjacent representable binary64 value.
+        let bytes = "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAptZXRhZGF0YToKICB2YWx1ZXM6IFswLjEsIC0yLjUsIDFlLTcsIC0wLjAsIDFlMjAsIDEuMDAwMDAwMDAwMDAwMDAwMl0KLS0tCgpIZWxsby4K"
+        let fields = #"{"name":"demo","description":"A demo skill","metadata":{"values":[0.10,-2.50,0.0000001,0,100000000000000000000,1.0000000000000002]}}"#
+        let different = fields.replacingOccurrences(of: "1.0000000000000002", with: "1.00000000000000021")
+        #expect(fields != different)
+        for (declared, expectedMatch) in [(fields,true),(different,false)] {
+            let entry = skillClosureEntry(declared, files: [skillClosureFile(skillURI, size: 123,
+                digest: "9a14f175a92f37199bfa6593cc66eed831e48adaebd586b4c5325ed6714b7be4")])
+            let script = SkillConsumerScript([
+                .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+                .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                      skillClosureRead(skillURI, base64: bytes), name: skillURI)])
+            let skills = SkillsClient(client: Client(transport: script))
+            let selected = try await skills.get(skillURI)
+            if expectedMatch {
+                let loaded = try await skills.load(selected)
+                let expected = try #require(Data(base64Encoded: bytes))
+                #expect(Array(loaded.markdown.utf8) == Array(expected))
+            } else {
+                await #expect(throws: SkillVerificationError.frontmatterMismatch(uri: skillURI, field: "metadata")) {
+                    _ = try await skills.load(selected)
+                }
+            }
+            #expect(script.count == 2)
+        }
+    }
+
+    @Test func skillsRejectsNonfiniteYAMLNumericProjectionWithoutTrapping() async throws {
+        // The existing parser can produce a nonfinite Double for this exponent.
+        // Neither a trap nor a fabricated finite numeric match is acceptable.
+        let fields = #"{"name":"demo","description":"A demo skill","weight":1e400}"#
+        let entry = skillClosureEntry(fields, files: [skillClosureFile(skillURI, size: 67,
+            digest: "810163a8192f51646a295b2193476eb0cc30332b3e857108f4865f82c9af8ee4")])
+        let script = SkillConsumerScript([
+            .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+            .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+                  skillClosureRead(skillURI, base64: "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAp3ZWlnaHQ6IDFlNDAwCi0tLQoKSGVsbG8uCg=="), name: skillURI)])
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        do { _ = try await skills.load(selected); Issue.record("nonfinite YAML value matched") }
+        catch SkillVerificationError.frontmatterMismatch(let uri, let field) {
+            #expect(uri == skillURI && field == "weight")
+        } catch SkillVerificationError.invalidFrontmatter(let uri, _) {
+            #expect(uri == skillURI)
+        } catch { Issue.record("unexpected numeric verification error: \(error)") }
+        #expect(script.count == 2)
+    }
+}
