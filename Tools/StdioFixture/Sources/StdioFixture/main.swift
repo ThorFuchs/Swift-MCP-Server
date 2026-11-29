@@ -12,6 +12,7 @@ import MCPProtocol
 import MCPServer
 import MCPStdio
 import SystemPackage
+import Synchronization
 
 @main struct Fixture {
     static func parse(_ text: String) throws -> JSON { try JSONParser().parseWithReport(Array(text.utf8)).result }
@@ -23,6 +24,11 @@ import SystemPackage
         signal(SIGPIPE,SIG_DFL)
         do {
             let mode = CommandLine.arguments.dropFirst().first ?? "normal"
+            // Only the dedicated teardown mode exposes live test observations.
+            let observed = mode == "teardown"
+            let providers = Mutex(0)
+            let observedServer = Mutex<Server?>(nil)
+            defer { observedServer.withLock { $0 = nil } }
             let large = String(repeating:"x",count:131_072)
             let echo = ToolRegistration(definition:try parse(#"{"name":"echo","inputSchema":{"type":"object"}}"#)) { _,context in
                 try context.checkCancellation()
@@ -33,6 +39,20 @@ import SystemPackage
                 return try parse(#"{"resultType":"complete","content":[]}"#)
             }
             let slow = ToolRegistration(definition:try parse(#"{"name":"slow","inputSchema":{"type":"object"}}"#)) { _,context in
+                if observed {
+                    providers.withLock { $0 += 1 }
+                    diagnostic("A22B3C_PROVIDER_ENTER")
+                    defer {
+                        let remaining = providers.withLock { value in value -= 1; return value }
+                        diagnostic("A22B3C_PROVIDER_EXIT remaining=\(remaining)")
+                    }
+                    do {
+                        while true { try context.checkCancellation(); try await Task.sleep(for:.milliseconds(10)) }
+                    } catch is CancellationError {
+                        diagnostic("A22B3C_PROVIDER_CANCELLED")
+                        throw CancellationError()
+                    }
+                }
                 diagnostic("ENTERED slow")
                 if mode == "uncooperative" { try? await Task.sleep(for:.milliseconds(250)) }
                 else {
@@ -49,11 +69,21 @@ import SystemPackage
                 try await context.progress(JSONNumber(parsing:"0.25"))
                 return try parse(#"{"resultType":"complete","content":[]}"#)
             }
+            let observe = ToolRegistration(definition:try parse(#"{"name":"teardown-observe","inputSchema":{"type":"object"}}"#)) { _,context in
+                try context.checkCancellation()
+                guard let owner = observedServer.withLock({ $0 }) else { throw CoreFailure.invalidState }
+                let activity = await owner.activity
+                let live = providers.withLock { $0 }
+                let text = "providers=\(live) subscriptions=\(activity.subscriptions)"
+                diagnostic("A22B3C_LIVE \(text)")
+                return try parse(#"{"resultType":"complete","content":[{"type":"text","text":""# + text + #""}]}"#)
+            }
             let cursor = try CursorProtector(keys:[.init(identifier:ScalarText("fixture"),material:Data(repeating:7,count:32))],
                 active:ScalarText("fixture"),clock:{1000})
             let server = try await Server.make(info:parse(#"{"name":"stdio-fixture","version":"1"}"#),
-                catalog:ServerCatalog(tools:[echo,slow,big,publish,delayed]),cursors:cursor,
+                catalog:ServerCatalog(tools:[echo,slow,big,publish,delayed] + (observed ? [observe] : [])),cursors:cursor,
                 configuration:ServerConfiguration(activeRequests:4,queuedRequests:4,requestsPerPrincipal:4,terminalWork:900_000,deadlineMilliseconds:10_000,bufferedBytes:33_554_432))
+            if observed { observedServer.withLock { $0 = server } }
             let policy: StdioPolicy
             switch mode {
             case "tiny": policy = try .init(frameBytes:128,chunkBytes:7,queuedBytes:128)
@@ -77,6 +107,9 @@ import SystemPackage
                 exit(2)
             }
             let stats = transport.statistics, activity = await server.activity
+            if observed {
+                diagnostic("A22B3C_FINAL providers=\(providers.withLock { $0 }) active=\(activity.active) queued=\(activity.queued) requests=\(activity.requests) leases=\(activity.leases) buffered=\(activity.bufferedBytes) inspections=\(activity.inspections) queuedInspections=\(activity.queuedInspections) subscriptions=\(activity.subscriptions) events=\(activity.eventBytes) writer=\(stats.writerBytes)")
+            }
             diagnostic("CLEAN frames=\(stats.deliveredFrames) writer=\(stats.writerBytes) active=\(activity.active) requests=\(activity.requests) buffered=\(activity.bufferedBytes) events=\(activity.eventBytes)")
         } catch { diagnostic("FAIL \(String(describing:error))"); exit(3) }
     }
