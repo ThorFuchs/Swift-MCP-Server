@@ -691,3 +691,105 @@ GREEN3b Task state and GREEN3c Skills manifest/numeric work only
 after reviewing this gate. Preserve isolated A2.3 baseline until
 current-main qualification; full optimized, cross-platform and
 HTTP gates still open. No PR, merge, tag, or release authorization.
+
+
+## GREEN3b — Task state and terminal admission
+
+[Native GREEN3a accepted](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7260910624):
+`283659162f96a9c7a69d9303fe898fc7858d02b1`, tree `c0d26a0a0fd8a8a9b810561afaeeefdfdf7c6e76`.
+Reopened original archive `core-a236-frontmatter-green3a-EKVfpQF3.tar.gz`;
+SHA-256 `a36fa4817f43a6d9ea8fd2c1e6fa07634de6bb2d728292e65e0ed0239b47f13b`,
+eleven stage exits and summary match the accepted 59 PASS / 15 RED
+matrix. GREEN3a safety witness passed. Task state has seven RED
+functions / 46 issues, Skills manifest/numeric eight / 26.
+The isolated A2.3 base remains unchanged.
+
+### Scoped admission correction
+
+[Test-first commit bbfdd43](https://github.com/ThorFuchs/Swift-MCP-Server/commit/bbfdd432958be220d63bd3a9ba6621403d1bef7f)
+appends six tests to the byte-identical existing Tasks suite.
+[Production commit ed613dd](https://github.com/ThorFuchs/Swift-MCP-Server/commit/ed613ddee4609dd96d24699c7c12bfba624b1128)
+modifies only TasksClient.swift, blob
+`55eca96ee20cba9ba283517652bca26a3af0d2ce`.
+
+- TaskSnapshot's existing public initializer admits the base Task
+  and validates every known detailed field present. Required ttlMs
+  distinguishes explicit null from absence; optional statusMessage
+  and pollIntervalMs must have their declared types when present.
+  Integer projections require exact mathematical integral values;
+  TTL and polling interval are nonnegative. The existing Int?
+  properties and error code use Int: an unrepresentable integer is
+  explicitly rejected with invalidResponse rather than silently
+  becoming nil or a fabricated error code. This is an SDK projection
+  policy, not a new maximum in the protocol. Conversion cancellation
+  is rechecked before translating conversion failure.
+- DetailedTask admission at tasks/get and notifications/tasks also
+  requires the appropriate payload for completed, failed and
+  input_required. Base creation handles may omit these fields; if
+  present, they must be valid and consistent with the status.
+  A completed payload is an object with content array, a complete
+  discriminator if present, and a boolean isError if present.
+  Keep the legacy absent resultType interpretation and arbitrary
+  structuredContent JSON; no outputSchema/content-block schema
+  expansion. A failure requires integral representable error code
+  and string message; preserve data. Input requests must be an
+  object, including empty. Contradictory known payloads are rejected.
+- tasks/get/update/cancel require a complete result envelope after
+  Core's existing missing-resultType normalization. A notification
+  may not carry resultType (retained TaskSchemas.notification).
+  Validate detailed events before membership checks, host callbacks
+  and state retention.
+- Within one follow, after retaining a terminal snapshot, reject
+  any admitted later event with different known state fields,
+  including changed status or result. Compare exact JSON values of
+  status, timestamps, statusMessage, ttlMs, pollIntervalMs, result,
+  error and inputRequests; do not compare the outer _meta or unknown
+  envelope fields. Identical state replay, including changed
+  subscription metadata, remains allowed. This relies on the
+  existing ClientTransport ordered awaited receive contract; no
+  new cross-call history, detached tasks or transport behavior.
+- Keep public signatures, raw views, exact identity checks,
+  wait/cancel ownership and callback order. Minimal terminal creation
+  handle completion (wait/callToolToCompletion), full nested
+  CallToolResult/content and input-request schema admission, exact
+  input-key bookkeeping, cancellation races and cross-context
+  retained-state ownership remain separate explicit audit decisions.
+  No Skills, dependencies or reference changes.
+
+### Additional Task admission tests
+
+| Function | Acceptance |
+| --- | --- |
+| taskStateRejectsUnrepresentableIntegerProjections | TTL/poll/error-code overflow rejected |
+| taskStatePreservesRepresentableIntegralValuesAndLegacyCompletion | zero represented as decimal, Int.max, Core missing resultType normalization |
+| taskCreationAllowsMinimalHandlesButRejectsMalformedPresentDetails | minimal handles for four states accepted, malformed/contradictory present details rejected |
+| taskDetailedToolResultPreservesLegacyDiscriminatorAndArbitraryStructuredJSON | legacy nested result, array structuredContent and true isError; reject null flag |
+| taskFollowRejectsResultDiscriminatorOnDetailedNotification | reject before host callback |
+| taskFollowAcceptsTerminalReplayWithDifferentEnvelopeMetadata | same terminal state with changed outer trace metadata accepted while another task remains pending |
+
+All 74 prior functions preserved. Six additional tests were authored
+before production, not separately run natively on GREEN3a. Primary
+seven Task RED groups already have native RED3 and retained GREEN3a
+evidence. Both changed Swift sources reconstructed from archived
+GREEN3a, independently matching remote Git blobs
+`55eca96ee20cba9ba283517652bca26a3af0d2ce` and
+`421b849a294e7d4875c68d0ff7b5ab6388ed91ed`.
+Swift 6.2.1 Linux syntax checks pass; exact extracted TaskSnapshot and
+FollowState typecheck under Swift language mode 6 with stub types.
+No full SDK typecheck or native execution claimed.
+
+### Native scoped gate
+
+Twelve separate locked Debug legs: retain the eleven GREEN3a legs,
+add six PublicTasksAdmissionCases functions before the isolated
+frontmatter safety witness. Expected total 80 named functions:
+72 PASS / eight retained Skills manifest/numeric RED. All 33
+Task functions (7+5+5+10+6) must pass; original 47 GREEN2 controls,
+five exact-mapping controls and isolated safety witness must pass.
+Exact observed RED names must be the remaining eight Skills
+functions, with no new unexpected failure or trap. These are
+predictions, not native measurements. Maintain source and dependency
+integrity, original test conservation and raw receipts. Runner
+nonzero due only to remaining REDs; review required. Full nested
+validation, release, current-main, optimized, cross-platform and
+external HTTP gates are not evaluated. No PR, merge or tag.
