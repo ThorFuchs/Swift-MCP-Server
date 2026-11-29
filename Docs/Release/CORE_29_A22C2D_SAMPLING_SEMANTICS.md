@@ -160,3 +160,112 @@ A2.2c.3 integrated cross-platform and physical transport qualification
 remain open. A2.2b.2 already integrated in newer main; this scoped
 audit intentionally retains the qualified independent baseline.
 No PR/merge/tag/CI dispatch/RC1 GO. release_gate NOT_EVALUATED.
+
+
+## Native RED1 — authority reconciliation HOLD (2026-11-29 CET)
+
+[Reviewed receipt](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7261693545).
+Original immutable RED1 commit `616800eefec51ea57c6088ee562db6ed443a2c65`, tree
+`d9902bc4a06beab843b366af33ca153b1444b088`, original test blob
+`9ed05f4c7a84eaf4b0abf6db15c7459f7822d6b3`.
+Original archive core-a22c2d-red-Zd0mDWSC.tar.gz (66,665 bytes),
+SHA-256 `f15c36624f5ad2db66b5c6f43a02baf1aa2eaed1b77fdff30ca3d3305064b596`.
+Reopened actual archive during R2: 14 source/document Git blobs and six
+dependency SHA-256 hashes independently verified; 11 common source/doc
+bytes match preceding native GREEN. 16 tests, 10 PASS/6 failed/58 issues,
+76 path cases, 28 case violations. All 26 predicted RED path cases
+reproduced; the two rich-projection control paths also failed, before
+any host call. Original acceptance gate not met; do not relabel those
+as passing or treat test failure exit alone as evidence.
+
+### Open 1.0 authority decision — recursive JSONValue domain
+
+The frozen schema.ts (Git blob
+9b55feeb412bc3ae877f2eac10b5c01ba29a2eed) defines JSONValue to include
+number and null recursively. Frozen schema.json (and the identical
+bundled MCPProtocol/Resources/schema.json, Git blob
+213c58f6d9a1c2ce6ad055afe90bbdb095a29ee8) limits scalar JSONValue to
+string/integer/boolean. Sampling metadata references JSONObject and
+thus that generated JSONValue domain. This is a discrepancy between
+frozen authorities, not proof that a TypeScript-conforming request is
+normatively malformed. Other JSONObject consumers may be affected;
+their coverage and compatibility are separate. Record this as an
+open release-checklist decision. R2 characterizes current executable
+generated-schema behavior only. No normative authority is selected
+by this test. No Reference edit, schema overlay relaxation, dependency
+change or sampling-specific validation bypass. Any later authority
+decision needs explicit review, impact analysis, independent witnesses
+and separately qualified changes. The free-form content _meta is
+distinct from metadata and is not tightened by R2.
+
+## R2 — test-only isolation (2026-11-30 CET)
+
+Test commit `f2057c5f3a261f4ce77c9f1a998220e34f823120`, new test blob
+`b010e889a28cb9fe186fe258d50c41075dd544ec` (253 lines).
+Compare against RED1: only the positive rich fixture and conditional
+diagnostic instrumentation of the helper change; 15 other original
+named test bodies, including all five RED witnesses, are byte-identical.
+The original positive assertion still checks exact typed/raw content
+and parameters. Its sole payload change is metadata.nested[0] null to
+false; null inside the free-form content _meta remains. Preserve the
+exact original rich payload in an explicit historical-compatibility
+witness, not a silently dropped test. All four preceding audit suites
+(83 functions) and production source files unchanged.
+
+New named function samplingMetadataAuthorityIsolatedAcrossBothPaths
+adds four labelled cases, each on wire and direct paths, and five
+independent frozen-plan flags (includes the corrected rich-projection).
+For each schema receipt, require agreement at all three actual public
+WireDefinitionPlan validation levels:
+
+| Label | JSONObject | CreateMessageRequest | InputRequiredResult |
+| --- | --- | --- | --- |
+| rich-projection | true | true | true |
+| authority-rich-original-null | false | false | false |
+| authority-minimal-common | true | true | true |
+| authority-minimal-null | false | false | false |
+| authority-minimal-fractional | false | false | false |
+
+The minimal common fixture uses [false,1,{keep:true}]; the null and
+fractional probes each differ from it in exactly one value. The public
+FrozenWireSchema.read/parse checks bundled bytes and the public
+definition plan API reports validity, not an instance/schema pointer.
+Capture the exact ClientError.invalidResponse associated message
+as a JSON string (or JSON null for accepted cases) separately on each
+path for these five labels. No production diagnostics added. Compare
+actual messages with the observed admission boundary in raw review;
+do not claim an internal detailed validator path from the flag API.
+Successful controls retain exact raw payload and response, reject cases
+must have zero host callbacks, one wire exchange/zero direct.
+
+Authoring checks: local exact candidate source derived from archived
+RED1, independently Git-blob hashed and matched to remote readback.
+Swift 6.2.1 x86_64 syntax parse and language-mode-6 typecheck with
+public-shape stubs PASS. Rendered all five fixtures using their actual
+Swift literals and Foundation JSONSerialization. Verified exact
+one-value differences and preserved open _meta null. Independent
+Draft202012Validator on the copied exact recursive metadata schema
+fragment: five expected validity flags PASS. This is not SDK
+compilation, whole-request validation or native execution.
+
+### R2 native acceptance
+
+17 named functions, 42 labels x two paths = 84 case receipts
+(58 predicted compliant, 26 existing RED predictions). Require
+five unique schema-flag receipts and ten diagnostic receipts; do not
+count these as extra test functions. Reclassify the corrected rich
+and isolated current-generated-schema witnesses as controls, without
+weakening the original RED assertions. Expect 12 PASS / 5 RED
+functions, original 26 RED path cases and no new control failure.
+Inspect actual raw assertions and flags, messages and complete case
+inventory. Keep RED1 immutable source bytes and exact old archive
+identity; archive both old/new test bytes, frozen reference and bundled
+schema bytes, six dependency files and receipts, actual candidate/tree,
+raw log and exit codes. Any control/flag/diagnostic failure is HOLD,
+not permission for production fixes. Native R2 NOT_RUN here.
+After accepted R2, scope GREEN to the five reproduced RED functions
+(numeric projection and request/result basic-sampling capability
+admission). The separate normative authority decision remains open.
+Full Debug expected 468 functions on independent baseline; future
+17+17+468 = 502 cumulative executions if no further tests added.
+No production edits, merge, PR, tag, dispatch or RC1 GO in R2.
