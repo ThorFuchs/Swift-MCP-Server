@@ -530,3 +530,94 @@ private func checkMalformedSkillEntry(_ entry: String, label: String) async {
         #expect(script.count == 2)
     }
 }
+
+// GREEN3a — exact mapping-key identity; no manifest/numeric policy changes.
+private let safetyTopBytes = "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbApjYWbDqTogc2FtZQpvcHRpb25hbDogbnVsbAotLS0KCkhlbGxvLgo="
+private let safetyTopDigest = "7342c137ca30d664953af67ea724ed1654bafc6f1c35e558262a29e28e3766fb"
+private let safetyNestedBytes = "LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IEEgZGVtbyBza2lsbAptZXRhZGF0YToKICBuZXN0ZWQ6CiAgICBjYWZlzIE6IHNhbWUKICAgIG9wdGlvbmFsOiBudWxsCiAgbGFiZWxzOiBbYWxwaGEsIGJldGFdCiAgZW5hYmxlZDogdHJ1ZQotLS0KCkhlbGxvLgo="
+private let safetyNestedDigest = "f45840ec6dd190d3f671ede7c7abdcb039e729dc01412bf7932554538c1658c1"
+
+private func safetyMappingScript(_ fields: String, nested: Bool = false) -> SkillConsumerScript {
+    let entry = skillClosureEntry(fields, files: [skillClosureFile(skillURI,
+        size: nested ? 149 : 80, digest: nested ? safetyNestedDigest : safetyTopDigest)])
+    return SkillConsumerScript([
+        .init("skills/get", #"{"uri":"skill://demo/SKILL.md"}"#, skillClosureGet(entry)),
+        .init("resources/read", #"{"uri":"skill://demo/SKILL.md"}"#,
+              skillClosureRead(skillURI, base64: nested ? safetyNestedBytes : safetyTopBytes), name: skillURI)
+    ])
+}
+
+private func expectSafetyMappingMismatch(_ fields: String, field expected: String, nested: Bool = false) async throws {
+    let script = safetyMappingScript(fields, nested: nested)
+    let skills = SkillsClient(client: Client(transport: script))
+    let selected = try await skills.get(skillURI)
+    #expect(script.count == 1)
+    do {
+        _ = try await skills.load(selected)
+        Issue.record("mismatched mapping reached host")
+    } catch SkillVerificationError.frontmatterMismatch(let uri, let field) {
+        #expect(uri == skillURI)
+        #expect(field.utf8.elementsEqual(expected.utf8))
+    } catch {
+        Issue.record("unexpected mapping verification error: \(error)")
+    }
+    #expect(script.count == 2)
+}
+
+@Suite(.serialized) struct PublicSkillsExactMappingCases {
+    @Test func skillsRejectsExtraCanonicalAliasAtTopLevel() async throws {
+        // Both distinct JSON keys exist. Every parsed key still has an exact
+        // lookup, so the old implementation silently accepted the extra key.
+        for fields in [
+            #"{"name":"demo","description":"A demo skill","caf\u00e9":"same","cafe\u0301":"same","optional":null}"#,
+            #"{"cafe\u0301":"different","optional":null,"caf\u00e9":"same","description":"A demo skill","name":"demo"}"#
+        ] {
+            try await expectSafetyMappingMismatch(fields, field: "cafe\u{301}")
+        }
+    }
+
+    @Test func skillsAcceptsExactTopLevelKeysAndPresentNull() async throws {
+        let fields = #"{"optional":null,"caf\u00e9":"same","description":"A demo skill","name":"demo"}"#
+        let script = safetyMappingScript(fields)
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        let bytes = try #require(Data(base64Encoded: safetyTopBytes))
+        #expect(Array(loaded.markdown.utf8) == Array(bytes))
+        #expect(script.count == 2)
+    }
+
+    @Test func skillsReportsExactMissingOrExtraKeysDeterministically() async throws {
+        let missing = #"{"name":"demo","description":"A demo skill","caf\u00e9":"same"}"#
+        try await expectSafetyMappingMismatch(missing, field: "optional")
+        // Missing optional, two extra keys. The first differing UTF-8 key
+        // must not depend on JSON member order or randomized hashing.
+        for fields in [
+            #"{"name":"demo","description":"A demo skill","caf\u00e9":"same","zz":0,"aa":0}"#,
+            #"{"aa":0,"zz":0,"caf\u00e9":"same","description":"A demo skill","name":"demo"}"#
+        ] {
+            try await expectSafetyMappingMismatch(fields, field: "aa")
+        }
+    }
+
+    @Test func skillsRejectsByteDistinctOrAdditionalNestedKeys() async throws {
+        for fields in [
+            #"{"name":"demo","description":"A demo skill","metadata":{"nested":{"caf\u00e9":"same","optional":null},"labels":["alpha","beta"],"enabled":true}}"#,
+            #"{"name":"demo","description":"A demo skill","metadata":{"nested":{"cafe\u0301":"same","caf\u00e9":"same","optional":null},"labels":["alpha","beta"],"enabled":true}}"#,
+            #"{"name":"demo","description":"A demo skill","metadata":{"nested":{"cafe\u0301":"same","foreign":null},"labels":["alpha","beta"],"enabled":true}}"#
+        ] {
+            try await expectSafetyMappingMismatch(fields, field: "metadata", nested: true)
+        }
+    }
+
+    @Test func skillsAcceptsExactNestedMappingsRegardlessOfMemberOrder() async throws {
+        let fields = #"{"metadata":{"enabled":true,"labels":["alpha","beta"],"nested":{"optional":null,"cafe\u0301":"same"}},"description":"A demo skill","name":"demo"}"#
+        let script = safetyMappingScript(fields, nested: true)
+        let skills = SkillsClient(client: Client(transport: script))
+        let selected = try await skills.get(skillURI)
+        let loaded = try await skills.load(selected)
+        let bytes = try #require(Data(base64Encoded: safetyNestedBytes))
+        #expect(Array(loaded.markdown.utf8) == Array(bytes))
+        #expect(script.count == 2)
+    }
+}
