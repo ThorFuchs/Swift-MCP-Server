@@ -179,9 +179,26 @@ public struct SkillsClient: Sendable {
     /// The first top-level field where the parsed frontmatter and the entry's differ, or nil.
     static func mismatch(_ parsed: FrontmatterValue, _ declared: JSON) -> String? {
         guard case .mapping(let fields) = parsed, let object = declared.objectValue else { return "(root)" }
-        let parsedKeys = Set(fields.map(\.key)), declaredKeys = Set(object.members.map(\.key.string))
-        for key in parsedKeys.symmetricDifference(declaredKeys).sorted() { return key }
-        for (key, value) in fields where !matches(value, object[key]!) { return key }
+        return mappingMismatch(fields, object)
+    }
+
+    // Compare exact decoded keys at every mapping level, using the same
+    // identity as JSONObject lookup. Swift String equality would merge
+    // canonically equivalent but byte-distinct keys.
+    private static func mappingMismatch(_ fields: [(key: String, value: FrontmatterValue)], _ object: JSONObject) -> String? {
+        var parsedKeys = Set<JSONKey>()
+        for (key, _) in fields {
+            guard parsedKeys.insert(JSONKey(key)).inserted else { return key }
+        }
+        let declaredKeys = Set(object.members.map(\.key))
+        if let key = parsedKeys.symmetricDifference(declaredKeys).min(by: {
+            $0.string.utf8.lexicographicallyPrecedes($1.string.utf8)
+        }) {
+            return key.string
+        }
+        for (key, value) in fields {
+            guard let declared = object[JSONKey(key)], matches(value, declared) else { return key }
+        }
         return nil
     }
 
@@ -194,8 +211,7 @@ public struct SkillsClient: Sendable {
         case (.double(let a), .number(let b)): return (try? b.doubleValue()) == a
         case (.sequence(let a), .array(let b)): return a.count == b.count && zip(a, b).allSatisfy { matches($0, $1) }
         case (.mapping(let fields), .object(let object)):
-            guard fields.count == object.count, Set(fields.map(\.key)) == Set(object.members.map(\.key.string)) else { return false }
-            return fields.allSatisfy { key, value in object[key].map { matches(value, $0) } ?? false }
+            return mappingMismatch(fields, object) == nil
         default: return false
         }
     }
