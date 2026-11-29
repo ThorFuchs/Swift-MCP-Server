@@ -46,6 +46,7 @@ private func samplingCase(_ label: String, params: String, expected: String = "s
                           hostExpected: [String] = ["sampling"], rootsFirst: Bool = false,
                           enabled: Bool = true, hostThrows: Bool = false,
                           response: SamplingResponse? = nil, expectedAnswer: String = sampleAnswer,
+                          authorityProbe: Bool = false,
                           project: @escaping @Sendable (SamplingRequest) -> Void = { _ in }) async throws {
     let raw = try sampleJSON(params)
     let entry = #"{"method":"sampling/createMessage","params":\#(params)}"#
@@ -68,13 +69,16 @@ private func samplingCase(_ label: String, params: String, expected: String = "s
         if !enabled { configuration.sampling = nil }
         let client = Client(transport: transport, configuration: configuration)
         var actual = "success"
+        var invalidDiagnostic: String? = nil
         do {
             if path == .wire { #expect(try await client.callTool("probe").text == "done") }
             else {
                 let answer = try await client.answerInputRequests(map)
                 if expected == "success" { #expect(answer == expectedJSON) }
             }
-        } catch ClientError.invalidResponse(_) { actual = "invalid" }
+        } catch ClientError.invalidResponse(let diagnostic) {
+            actual = "invalid"; invalidDiagnostic = diagnostic
+        }
         catch ClientError.unsupportedInput(let method) { actual = method == "sampling/createMessage" ? "unsupported" : "wrong-method" }
         catch SamplingFixtureError.host { actual = "host-error" }
         catch { actual = "unexpected"; Issue.record("\(label): unexpected error \(error)") }
@@ -96,6 +100,12 @@ private func samplingCase(_ label: String, params: String, expected: String = "s
             #expect(p?["requestState"] == .string("sampling-state") && p?["inputResponses"] == expectedJSON)
         }
         print("A22C2D_CASE \(label) path=\(path.rawValue) outcome=\(actual) exchanges=\(records.count) host=\(observed)")
+        if authorityProbe {
+            #expect((invalidDiagnostic != nil) == (expected == "invalid"))
+            if let invalidDiagnostic { #expect(!invalidDiagnostic.isEmpty) }
+            let diagnosticJSON = try JSONEncoder().encode(invalidDiagnostic)
+            print("A22C2D_R2_DIAGNOSTIC \(label) path=\(path.rawValue) message=\(String(decoding: diagnosticJSON, as: UTF8.self))")
+        }
     }
 }
 
@@ -103,8 +113,8 @@ private func samplingCase(_ label: String, params: String, expected: String = "s
     @Test func typedProjectionAndNestedRawPayloadArePreserved() async throws {
         let rich = #"[{"role":"user","content":{"type":"text","text":"question","_meta":{"vendor/opaque":{"values":[1,null,"e\u0301"]}}},"vendor":{"keep":true}},{"role":"assistant","content":[\#(sampleImage),\#(sampleAudio),\#(sampleText)]}]"#
         let expectedMessages = try #require(try sampleJSON(rich).arrayValue)
-        let extra = #", "systemPrompt":"guidance","temperature":0.25,"stopSequences":["\n","END"],"modelPreferences":{"hints":[{"name":"first","vendor":1},{"name":"second"}],"costPriority":0.2,"speedPriority":0.5,"intelligencePriority":1},"metadata":{"nested":[null,{"keep":true}]},"vendor":{"nested":[1,2]}"#
-        try await samplingCase("rich-projection", params: sampleParams(rich, tokens: "64", extra: extra)) { request in
+        let extra = #", "systemPrompt":"guidance","temperature":0.25,"stopSequences":["\n","END"],"modelPreferences":{"hints":[{"name":"first","vendor":1},{"name":"second"}],"costPriority":0.2,"speedPriority":0.5,"intelligencePriority":1},"metadata":{"nested":[false,{"keep":true}]},"vendor":{"nested":[1,2]}"#
+        try await samplingCase("rich-projection", params: sampleParams(rich, tokens: "64", extra: extra), authorityProbe: true) { request in
             #expect(request.maxTokens == 64 && request.systemPrompt == "guidance" && request.temperature == 0.25 && request.stopSequences == ["\n", "END"])
             #expect(request.messages.map(\.role) == [.user, .assistant])
             #expect(request.messages.map(\.content) == expectedMessages.compactMap { $0.objectValue?["content"] })
@@ -199,5 +209,45 @@ private func samplingCase(_ label: String, params: String, expected: String = "s
     }
     @Test func hostErrorPropagatesWithoutContinuation() async throws {
         try await samplingCase("host-error", params: sampleParams(), expected: "host-error", hostThrows: true)
+    }
+
+    // Scope: characterize the currently frozen generated schema, not select
+    // the normative authority for 1.0. TypeScript JSONValue permits null and
+    // fractional numbers that its generated JSON Schema excludes.
+    @Test func samplingMetadataAuthorityIsolatedAcrossBothPaths() async throws {
+        let rich = #"[{"role":"user","content":{"type":"text","text":"question","_meta":{"vendor/opaque":{"values":[1,null,"e\u0301"]}}},"vendor":{"keep":true}},{"role":"assistant","content":[\#(sampleImage),\#(sampleAudio),\#(sampleText)]}]"#
+        let extra = #", "systemPrompt":"guidance","temperature":0.25,"stopSequences":["\n","END"],"modelPreferences":{"hints":[{"name":"first","vendor":1},{"name":"second"}],"costPriority":0.2,"speedPriority":0.5,"intelligencePriority":1},"metadata":{"nested":[null,{"keep":true}]},"vendor":{"nested":[1,2]}"#
+        let richOriginal = sampleParams(rich, tokens: "64", extra: extra)
+        let richCommon = sampleParams(rich, tokens: "64", extra: extra.replacingOccurrences(
+            of: #""metadata":{"nested":[null,"#, with: #""metadata":{"nested":[false,"#))
+        let probes: [(label: String, params: String, valid: Bool)] = [
+            ("authority-rich-original-null", richOriginal, false),
+            ("authority-minimal-common", sampleParams(extra: #", "metadata":{"nested":[false,1,{"keep":true}]}"#), true),
+            ("authority-minimal-null", sampleParams(extra: #", "metadata":{"nested":[null,1,{"keep":true}]}"#), false),
+            ("authority-minimal-fractional", sampleParams(extra: #", "metadata":{"nested":[false,1.25,{"keep":true}]}"#), false),
+        ]
+        // Use the public, hash-verified bundled frozen schema and the same
+        // definition plan API as the SDK. This flag API does not expose an
+        // instance/schema pointer; separately record the actual ClientError.
+        let document = try FrozenWireSchema.parse(FrozenWireSchema.read(maximumBytes: 262_144), limits: .balanced).result
+        let metadataPlan = try WireDefinitionPlan.compile(document.root(at: .JSONObject, limits: .balanced).result, limits: .balanced).result
+        let requestPlan = try WireDefinitionPlan.compile(document.root(at: .CreateMessageRequest, limits: .balanced).result, limits: .balanced).result
+        let inputPlan = try WireDefinitionPlan.compile(document.root(at: .InputRequiredResult, limits: .balanced).result, limits: .balanced).result
+        for probe in [(label: "rich-projection", params: richCommon, valid: true)] + probes {
+            let metadata = try #require(try sampleObject(probe.params)["metadata"])
+            let entry = #"{"method":"sampling/createMessage","params":\#(probe.params)}"#
+            let input = #"{"resultType":"input_required","requestState":"sampling-state","inputRequests":{"s":\#(entry)}}"#
+            let metadataValid = try metadataPlan.validate(metadata, limits: .balanced).result
+            let requestValid = try requestPlan.validate(sampleJSON(entry), limits: .balanced).result
+            let inputValid = try inputPlan.validate(sampleJSON(input), limits: .balanced).result
+            #expect(metadataValid == probe.valid, "\(probe.label): frozen JSONObject flag")
+            #expect(requestValid == probe.valid, "\(probe.label): frozen CreateMessageRequest flag")
+            #expect(inputValid == probe.valid, "\(probe.label): frozen InputRequiredResult flag")
+            print("A22C2D_R2_SCHEMA \(probe.label) metadata=\(metadataValid) request=\(requestValid) input=\(inputValid)")
+        }
+        for probe in probes {
+            try await samplingCase(probe.label, params: probe.params, expected: probe.valid ? "success" : "invalid",
+                                   hostExpected: probe.valid ? ["sampling"] : [], authorityProbe: true)
+        }
     }
 }
