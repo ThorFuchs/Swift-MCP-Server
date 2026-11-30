@@ -345,6 +345,16 @@ public actor Client {
     /// requests outside `tools/call`, such as `tasks/update`.
     public func answerInputRequests(_ requests: JSONObject) async throws -> JSON { try await answer(requests, validateRequests: true) }
 
+    /// Whether a sampling content value is a top-level tool block or block array.
+    /// Deliberately does not recurse into metadata or arbitrary nested JSON.
+    private static func containsSamplingToolContent(_ content: JSON) -> Bool {
+        let blocks = content.arrayValue ?? [content]
+        return blocks.contains { block in
+            guard let type = block.objectValue?["type"]?.stringValue else { return false }
+            return type == "tool_use" || type == "tool_result"
+        }
+    }
+
     private enum PreparedInput: Sendable {
         case elicitation(ElicitationRequest, ClientConfiguration.Elicitation)
         case sampling(SamplingRequest, @Sendable (SamplingRequest) async throws -> SamplingResponse)
@@ -398,7 +408,11 @@ public actor Client {
                 guard params.objectValue?["tools"] == nil, params.objectValue?["toolChoice"] == nil else {
                     throw ClientError.unsupportedInput(method: method)
                 }
-                input = .sampling(try SamplingRequest(params), sampling)
+                let request = try SamplingRequest(params)
+                guard !request.messages.contains(where: { Self.containsSamplingToolContent($0.content) }) else {
+                    throw ClientError.unsupportedInput(method: method)
+                }
+                input = .sampling(request, sampling)
             case "roots/list":
                 guard let roots = configuration.roots else { throw ClientError.unsupportedInput(method: method) }
                 input = .roots(roots)
