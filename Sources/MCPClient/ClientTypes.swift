@@ -293,7 +293,11 @@ public struct SamplingRequest: Sendable {
             return SamplingMessage(role: role, content: content)
         }
         systemPrompt = object?["systemPrompt"]?.stringValue
-        maxTokens = (try? object?["maxTokens"]?.numberValue?.integer(as: Int.self)) ?? 0
+        guard let number = object?["maxTokens"]?.numberValue,
+              let maxTokens = try? number.integer(as: Int.self) else {
+            throw ClientError.invalidResponse("sampling maxTokens is not representable as Int")
+        }
+        self.maxTokens = maxTokens
         temperature = try? object?["temperature"]?.numberValue?.doubleValue(policy: .rounded)
         stopSequences = object?["stopSequences"]?.arrayValue?.compactMap(\.stringValue) ?? []
         self.raw = raw
