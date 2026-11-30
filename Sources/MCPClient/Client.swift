@@ -443,7 +443,14 @@ public actor Client {
                 }
                 response = try reply.json; definition = .ElicitResult
             case .sampling(let request, let sampling):
-                response = try await sampling(request).json; definition = .CreateMessageResult
+                let sampled = try await sampling(request)
+                try Task.checkCancellation()
+                // Basic Sampling does not advertise sampling.tools, so tool blocks
+                // cannot be returned as if this client executed a tool loop.
+                guard !Self.containsSamplingToolContent(sampled.content) else {
+                    throw ClientError.invalidResponse("sampling result contains tool content without sampling.tools capability")
+                }
+                response = try sampled.json; definition = .CreateMessageResult
             case .roots(let roots):
                 response = try await roots().json; definition = .ListRootsResult
             case .raw(let params, let handler):
