@@ -269,3 +269,79 @@ admission). The separate normative authority decision remains open.
 Full Debug expected 468 functions on independent baseline; future
 17+17+468 = 502 cumulative executions if no further tests added.
 No production edits, merge, PR, tag, dispatch or RC1 GO in R2.
+
+
+## A2.2c.2d Power Wave — three scoped GREEN increments (2026-11-30)
+
+Prepared on the accepted [R2 native RED candidate](https://github.com/ThorFuchs/Swift-MCP-Server/issues/29#issuecomment-7265689751)
+`ae1fd5ffb81dabfc1e54d13682611ab4c8428d90`, tree
+`5d280c9183a7e97977bf1f4cdbd0e4cc34e172bc`. The open normative
+TypeScript-vs-generated-JSON-Schema JSONValue authority decision above
+remains unchanged and unresolved. No Reference, schema, validator or
+dependency changes are part of this Power Wave.
+
+### Three sequential production commits
+
+| Sprint | Commit | File/blob | Contract |
+| --- | --- | --- | --- |
+| GREEN I — Numeric Projection | [`79dfbff`](https://github.com/ThorFuchs/Swift-MCP-Server/commit/79dfbff0510aff92ef7fc94530aead2a8a1ee729) | ClientTypes.swift `82ebf34ff5467880c7ee1bebaa77208b87e404c8` | Require exact `Int` representation of maxTokens; missing, wrong or overflowing representation throws invalidResponse instead of fallback zero. Existing JSON Schema admission remains first. |
+| GREEN II — Request Capability | [`1548461`](https://github.com/ThorFuchs/Swift-MCP-Server/commit/1548461a66d6039b6572ba8512537f2d1b726fc2) | Client.swift intermediate blob `83d911b7dc591aeb717711f079d3d53304ad7c25` | Add one shared, nonrecursive top-level block predicate. Reject tool_use/tool_result in SamplingMessage single blocks or block arrays as unsupportedInput before appending PreparedInput or running any host callback. Explicit tools/toolChoice guard remains. |
+| GREEN III — Result Capability | [`fe3ee98`](https://github.com/ThorFuchs/Swift-MCP-Server/commit/fe3ee986ad8b4f2266fde3103a47bde6b45c11cd) | Client.swift `7cfbf03f888623c133f4798dd7e7eedf9952b2b6` | After normally returned sampling handler output, check Task cancellation, then reject top-level tool blocks before JSON projection/result validation/response map. Actually thrown host errors remain unwrapped. |
+
+Final candidate Client.swift is only the combined result of II and III. Helper examines a single content object or the immediate elements of a content array. It deliberately does not recurse into `_meta`, metadata, tool input, structuredContent or arbitrary nested JSON. Basic Sampling still advertises `sampling: {}`, not `sampling.tools`; this sprint does not add tool-loop execution, provider selection, context acquisition, consent UI or a new public API.
+
+GREEN III adds a post-sampling-handler cancellation checkpoint to preserve cancellation precedence over the new local result-capability rejection. This is a deliberate extension of the previously qualified cooperative cancellation boundary; it is covered by the additional control below. No hard preemption or rollback claim.
+
+### Additional cancellation precedence control
+
+New [ClientSamplingPowerWaveControlTests.swift](../../Tests/MCPClientTests/ClientSamplingPowerWaveControlTests.swift),
+blob `2e5009a57b03955af34b47ea930af2e1415ec4f1`, one named function.
+It self-cancels a structured child task from a normally returning
+sampling handler that also returns tool_use, on both direct and wire
+paths. Required result: CancellationError wins; exactly one handler;
+zero direct exchanges and one initial wire exchange, no continuation.
+This extra test is additive: all five prior test files, including the
+R2 17-function suite, remain byte-identical. The six-file test inventory
+therefore contains 101 audit functions: the prior 83, 17 sampling
+contracts and one Power Wave cancellation control.
+
+### Source-level checks and native qualification target
+
+Final source blobs: ClientTypes.swift `82ebf34ff5467880c7ee1bebaa77208b87e404c8`;
+Client.swift `7cfbf03f888623c133f4798dd7e7eedf9952b2b6`.
+The two sequential Client.swift commits were separately reviewed;
+their diffs are restricted to the helper/request gate and result gate.
+The original five audit test files remain unchanged. The additional
+control file is separate. Local Swift 6.2.1 Linux syntax parse of the
+new control file and Swift language-mode-6 typecheck against public-shape
+stubs for the control and changed production snippets passed. These
+checks do not compile the complete SDK or execute the frozen validator.
+
+Native target on reserved Studio, exact final commit/tree, locked
+six-file dependency graph:
+- Sampling contract focused filter: 17 functions Debug and 17 Release.
+- Power Wave cancellation control: 1 function Debug and 1 Release.
+- Full Debug: 469 functions in 16 test bundles.
+- 505 cumulative test-function executions (18 + 18 + 469), not
+  505 distinct functions.
+- Per focused/full stage, preserve 84 sampling wire/direct case
+  receipts, five schema receipts (15 flags), ten diagnostics.
+- Full Debug additionally preserves 83 prior audit test outcomes,
+  31 cancellation receipts, 54 batch receipts and 42 envelope receipts,
+  plus the new cancellation control receipt.
+
+The Power Wave launcher is expected to run both focused filters in
+Debug and Release, then the full regression. It must compare the exact
+R2 case/flag/diagnostic receipts, original RED source and all five
+immutable test files; it must not declare GREEN solely from exit code
+or checker inventory. Recheck Studio storage before builds; do not
+delete existing evidence. Native Power Wave SDK compilation and tests
+are NOT_RUN at preparation time. No production fix is considered
+natively GREEN until the three-stage return is independently reviewed.
+
+No change to the open JSONValue normative authority decision. No
+tool-loop or sampling.tools capability declaration. No changes to
+frozen schema, Reference, transport, dependency versions, CI policy
+or public API. No PR, merge, CI dispatch, tag or RC1 GO. A2.2c.2e
+correlation/limits and integrated current-main Stdio/HTTP qualification
+remain open.
