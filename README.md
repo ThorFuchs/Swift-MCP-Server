@@ -1,5 +1,10 @@
 # Swift-MCP-Server
 
+> [!IMPORTANT]
+> **This repository is archived and no longer maintained.** Use the official [Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk) for MCP clients and
+> servers in Swift. [Swift-MCP-Extensions](https://github.com/ThorFuchs/Swift-MCP-Extensions) and
+> [Swift-MCPFS](https://github.com/ThorFuchs/Swift-MCPFS) build on it.
+
 A Swift server and client SDK for the [Model Context Protocol](https://modelcontextprotocol.io)
 (protocol revision **2026-07-28**), with local stdio transports, bounded runtime ownership and offline wire validation.
 
